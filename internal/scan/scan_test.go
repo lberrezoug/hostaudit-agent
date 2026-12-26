@@ -349,7 +349,7 @@ func TestOnlyCommentsAreHarmless(t *testing.T) {
 		"<?php exit; ?> data kept by a security plugin": true,
 		"<?php exit; ?> data <?php system($_GET[1]);":   false,
 	} {
-		if got := harmless([]byte(code)); got != want {
+		if got := Harmless([]byte(code)); got != want {
 			t.Errorf("%q: %v, want %v", code, got, want)
 		}
 	}

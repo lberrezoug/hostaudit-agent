@@ -54,7 +54,10 @@ The normal traces of the tools it runs, and the measured load, are described in
 | Exposed files and security headers | Yes | Yes |
 | PHP and PHP-FPM settings | Yes | Yes |
 | HAProxy, Varnish, Caddy, lighttpd, OpenLiteSpeed | No | Version only |
-| WordPress, Laravel, Node.js | Yes | Planned |
+| WordPress: version, debug mode, automatic updates, rights of its settings | Yes, through WP Toolkit | Yes |
+| Laravel: version, debug mode, packages | Yes | Yes, with Horizon, Telescope, scheduled tasks and queue |
+| Symfony and other Composer projects | No | Yes |
+| Node.js | Yes | Planned |
 | Docker | Number of containers | Number of containers |
 
 When another control panel manages the server (cPanel, DirectAdmin, ISPConfig, HestiaCP, Zimbra), the parts it
@@ -66,7 +69,7 @@ The full list, section by section, is in [docs/reference.md](docs/reference.md).
 
 In this order; nothing below is available yet.
 
-1. **Servers without a control panel**, the rest of the chain of a web application: Laravel, WordPress and other PHP applications;
+1. **Servers without a control panel**, the rest of the chain of a web application:
    Docker, Traefik and Caddy; Node.js, Python and Java; PostgreSQL, Redis, MongoDB and Memcached; background jobs,
    administration tools and secrets left readable.
 2. **Assisted corrections**: the agent shows what it would change, and does nothing without a "yes" typed on the

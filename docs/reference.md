@@ -32,7 +32,7 @@ Zimbra): it writes these settings its own way, and the agent leaves them alone.
 | Integrity (`--deep`) | altered system packages, web shells, PHP hidden in images or placed in upload, image and style folders of websites |
 | Plesk | version, license, automatic updates, two-factor authentication of administrators, restriction of the panel to some networks (policy and number of networks, never the addresses), ModSecurity, Advisor |
 | Websites | PHP versions and settings, certificates, HTTPS redirect, exposed files, security headers |
-| Applications | WordPress (through WP Toolkit), Laravel and Node.js: versions, debug mode, public package versions |
+| Applications | WordPress (through WP Toolkit), Laravel and Node.js: versions, debug mode, public package versions. Without a control panel: see below |
 | Mail | SPF, DKIM, DMARC, antispam and mail antivirus running (fixed program names: ClamAV, Dr.Web, Kaspersky, SpamAssassin, Rspamd, Amavis), sending limits, open relay, queue, signs of a stolen mailbox, refused logins of the last 24 hours, mail sent by the sites (counters only) |
 | Database | MariaDB version, memory settings, accounts without a password, slow query log |
 | DNS | Zones held by BIND (name, primary or secondary), who may use the server as a resolver, zones that anyone may copy, number of secondary servers (never their addresses or keys) |
@@ -52,11 +52,28 @@ for each PHP-FPM pool its name, account and limits. Each HTTPS site is asked onc
 TLS 1.0 or 1.1. For certificates, the agent looks for the task that renews them (Certbot, acme.sh).
 
 For each open port, the agent reports the name of the program, its system account and its systemd service, read
-from `/proc`. It does not read their command line or environment, which can hold passwords (the only command
-line read on the server is the title PHP-FPM gives its own processes, to measure their memory).
+from `/proc`. It never reads their environment, which can hold passwords. It looks at command lines for two
+things only, and reports none of them: the title PHP-FPM gives its own processes, to measure their memory, and
+the `artisan` commands of Laravel, to know whether the scheduled tasks and the queue of a site run.
+
+Laravel, Symfony, WordPress and the other Composer projects are looked for in the folders that nginx and Apache
+serve. For each of them, the agent reports:
+
+- the sites that serve it, its version, the versions of its public packages, and whether files such as `.env` can be downloaded;
+- the kind of database (MySQL, PostgreSQL, SQLite) and whether it is on this server; never its address, its name
+  or its password;
+- Laravel: environment, debug mode, whether Horizon or Telescope answer to anyone when they are installed, whether
+  the scheduled tasks and the queue run when the application has some (read from the scheduled tasks, the systemd
+  units and the running programs);
+- Symfony: environment, debug mode, whether the profiler answers to anyone;
+- WordPress: debug mode, automatic updates, editing of the code from the administration, whether every account of
+  the server can read `wp-config.php`, whether `wp-content/debug.log` can be downloaded, number of PHP files among the
+  uploads. The flaws of its extensions are not looked for.
+
+What cannot be told is reported as unknown.
 
 For backups, the agent looks for known tools, scheduled tasks and the age of the latest archive in the usual folders; it opens none of them. What only a control
-panel knows (mailboxes, subscriptions, WordPress details) is left out, and the inside of Docker containers
+panel knows (mailboxes, subscriptions) is left out, and the inside of Docker containers
 is not checked.
 
 ## Usage

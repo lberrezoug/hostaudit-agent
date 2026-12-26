@@ -110,7 +110,7 @@ func TestTheWorstDomainOfAnApplicationIsTold(t *testing.T) {
 	} {
 		app := map[string]any{}
 		for i, out := range c.out {
-			appProbe{app: app, facts: map[string]any{"domain": i}}.keep(out)
+			appProbe{app: app, facts: map[string]any{"domain": i}}.keep(out, nil)
 		}
 		if got := fmt.Sprint(app["domain"], " ", app["exposed_files"]); got != c.want {
 			t.Errorf("%v: %s, want %s", c.out, got, c.want)
@@ -136,7 +136,7 @@ func TestADomainThatServesTheWholeFolderIsTold(t *testing.T) {
 	} {
 		app := map[string]any{}
 		for i, s := range []shown{c.a, c.b} {
-			appProbe{app: app, facts: map[string]any{"domain": i, "public_root_ok": s.root}}.keep(s.out)
+			appProbe{app: app, facts: map[string]any{"domain": i, "public_root_ok": s.root}}.keep(s.out, nil)
 		}
 		out := app["exposed_files"].([]any)
 		if got := fmt.Sprint(app["domain"], " ", app["public_root_ok"], " ", out, " ", out == nil); got != c.want {

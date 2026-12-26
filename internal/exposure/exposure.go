@@ -36,6 +36,8 @@ var (
 	sqlDumpRe   = regexp.MustCompile(`(?i)(-- (MySQL|MariaDB) dump|CREATE TABLE|INSERT INTO|-- PostgreSQL database dump)`)
 	gitHeadRe   = regexp.MustCompile(`^(ref: refs/|[0-9a-f]{40}\s*$)`)
 	laravelLog  = regexp.MustCompile(`(?m)^\[\d{4}-\d{2}-\d{2}[ T][\d:]+[^\]]*\] \w+\.(DEBUG|INFO|NOTICE|WARNING|ERROR|CRITICAL|ALERT|EMERGENCY):`)
+	symfonyLog  = regexp.MustCompile(`(?m)^\[\d{4}-\d{2}-\d{2}[ T][^\]]+\] \w+\.(DEBUG|INFO|NOTICE|WARNING|ERROR|CRITICAL|ALERT|EMERGENCY): `)
+	phpLog      = regexp.MustCompile(`(?m)^\[\d{2}-[A-Z][a-z]{2}-\d{4} [\d:]+ [^\]]+\] `)
 	jsSourceRe  = regexp.MustCompile(`(require\(|module\.exports|^import |\nimport |export (default|const|function)|createServer)`)
 	digitRe     = regexp.MustCompile(`\d`)
 	startupRe   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
@@ -130,6 +132,32 @@ var Laravel = []Check{
 	{ID: "/storage/logs/laravel.log", Path: "/storage/logs/laravel.log", Sig: notHTML(laravelLog.Match)},
 	{ID: "/database/database.sqlite", Path: "/database/database.sqlite", Sig: prefix("SQLite format 3\x00")},
 	{ID: "/artisan", Path: "/artisan", Sig: notHTML(contains("<?php"))},
+}
+
+// LaravelTools are the dashboards of a Laravel application, by package: anyone who
+// is let in reads its tasks, requests and errors
+// (https://laravel.com/docs/13.x/telescope#dashboard-authorization).
+var LaravelTools = map[string]Check{
+	"horizon":   {ID: "/horizon", Path: "/horizon", Info: true, HTML: true, Sig: contains("<title>Horizon")},
+	"telescope": {ID: "/telescope", Path: "/telescope", Info: true, HTML: true, Sig: contains("<title>Telescope")},
+}
+
+// Composer checks, for any PHP project with a composer.lock.
+var Composer = []Check{Laravel[0], Laravel[1]}
+
+// Symfony checks. The profiler answers in development only: "Never enable the
+// profiler in production environments" (https://symfony.com/doc/current/profiler.html).
+var Symfony = []Check{
+	Laravel[0], Laravel[1],
+	{ID: "/.env.local", Path: "/.env.local", Sig: Env},
+	{ID: "/var/log/prod.log", Path: "/var/log/prod.log", Sig: notHTML(symfonyLog.Match)},
+	{ID: "/var/log/dev.log", Path: "/var/log/dev.log", Sig: notHTML(symfonyLog.Match)},
+	{ID: "/_profiler", Path: "/_profiler/empty/search/results", Info: true, HTML: true, Sig: contains("Symfony Profiler")},
+}
+
+// WordPress checks, below the folder of a WordPress.
+var WordPress = []Check{
+	{ID: "/wp-content/debug.log", Path: "/wp-content/debug.log", Sig: notHTML(phpLog.Match)},
 }
 
 // Node returns the checks for a Node.js application with this startup file

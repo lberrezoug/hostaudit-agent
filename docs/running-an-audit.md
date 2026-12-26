@@ -24,7 +24,7 @@ cp agent /root/audit/agent
 
 Only the commands of `internal/runner/allowlist.go`, without a shell, with a time limit and low
 priority. Files are read directly (os-release, /proc, nginx and PHP configuration, `.env` limited to
-`APP_ENV` and `APP_DEBUG`). The mail logs (`/var/log/maillog*`, rotations included) are read in place,
+`APP_ENV` and `APP_DEBUG`; without a control panel, also the name of the queue and the kind of database). The mail logs (`/var/log/maillog*`, rotations included) are read in place,
 at most 500 MB, and reduced to counters per hosted domain: no login, address, recipient or subject
 leaves the server. Certificates, exposed files and response headers are checked by connecting to
 the address each site is served on, from the server itself: about twenty bounded GET requests per

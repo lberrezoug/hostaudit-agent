@@ -23,7 +23,7 @@ import (
 type WordPress struct{}
 
 func (WordPress) Name() string               { return "wordpress" }
-func (WordPress) Applies(e collect.Env) bool { return e.HasPlesk }
+func (WordPress) Applies(e collect.Env) bool { return e.HasPlesk || (e.HasWeb && !e.OtherPanel) }
 
 type wptInstance struct {
 	ID         int    `json:"id"`
@@ -37,6 +37,9 @@ type wptInstance struct {
 }
 
 func (WordPress) Collect(ctx context.Context, d collect.Deps) (map[string]any, error) {
+	if !hasPlesk(d) {
+		return plainWordPress(ctx, d)
+	}
 	f := map[string]any{}
 	out, err := run(ctx, d, "wpt-list")
 	if err != nil {
@@ -156,7 +159,7 @@ func addProps(w map[string]any, p map[string]string) {
 const maxWalk = 200000
 
 // phpInUploads counts PHP files under wp-content/uploads, where none should
-// be. It refuses a linked directory and gives up (ok false) on a very large
+// be, but for an empty index.php. It refuses a linked directory and gives up (ok false) on a very large
 // tree or when the audit runs out of time; unreadable counts the
 // directories that could not be listed, linked ones included.
 func phpInUploads(ctx context.Context, fsys fs.FS, root string) (n, unreadable int, ok bool) {
@@ -168,7 +171,9 @@ func phpInUploads(ctx context.Context, fsys fs.FS, root string) (n, unreadable i
 	w, err := safefs.Walk(ctx, fsys, dir, maxWalk, func(p string, e fs.DirEntry) error {
 		switch link := e.Type()&fs.ModeSymlink != 0; {
 		case scan.IsPHP(p) && (link || e.Type().IsRegular()):
-			n++
+			if link || !harmless(fsys, p) {
+				n++
+			}
 		case link:
 			// A linked folder is not entered: what it shows is unknown.
 			if info, err := fs.Stat(fsys, p); err == nil && info.IsDir() {

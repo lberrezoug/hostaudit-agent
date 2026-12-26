@@ -7,6 +7,7 @@ import (
 	"maps"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -20,18 +21,21 @@ import (
 	"agent/internal/safefs"
 )
 
-// Apps reports Laravel and Node.js applications: versions, production mode
+// Apps reports Laravel, Symfony and Node.js applications: versions, production mode
 // and files that the web server would hand to anyone.
 type Apps struct{}
 
 func (Apps) Name() string               { return "apps" }
-func (Apps) Applies(e collect.Env) bool { return e.HasPlesk }
+func (Apps) Applies(e collect.Env) bool { return e.HasPlesk || (e.HasWeb && !e.OtherPanel) }
 
 var (
 	wwwRootRe = regexp.MustCompile(`--WWW-Root--: (/\S+)`)
 )
 
 func (Apps) Collect(ctx context.Context, d collect.Deps) (map[string]any, error) {
+	if !hasPlesk(d) {
+		return plainApps(ctx, d)
+	}
 	f := map[string]any{}
 	var notes []string
 	sites, domains := hostedSites(ctx, d)
@@ -410,7 +414,24 @@ func (p *appProbes) add(app map[string]any, site hostedSite, dom string, checks 
 // keep writes what one domain shows. When several serve the application, the
 // worst result is told (files handed out, then unknown, then nothing found), with
 // the worst domain: the one that hands out files, then one that serves the whole folder.
-func (a appProbe) keep(out []any) {
+func (a appProbe) keep(out, pages []any) {
+	// Written only when such a page was asked for: every open one, else a doubt, else nothing found.
+	if slices.ContainsFunc(a.checks, func(c exposure.Check) bool { return c.Info }) {
+		before, seen := a.app["open_pages"].([]any)
+		_, told := a.app["open_pages"]
+		switch {
+		case !told, len(before) == 0 && (len(pages) > 0 || (pages == nil && seen)):
+			a.app["open_pages"] = pages
+		case len(pages) > 0:
+			all := slices.Clone(before)
+			for _, p := range pages {
+				if !slices.Contains(all, p) {
+					all = append(all, p)
+				}
+			}
+			a.app["open_pages"] = all
+		}
+	}
 	before, seen := a.app["exposed_files"].([]any)
 	worse := !seen || domainRank(out, a.facts["public_root_ok"]) > domainRank(before, a.app["public_root_ok"])
 	if worse {
@@ -452,7 +473,7 @@ func (p appProbes) run(ctx context.Context, d collect.Deps) bool {
 		left := min(appSiteBudget-used[a.domain], fairShare(time.Until(end), len(p)-n, appSiteBudget))
 		if left <= 0 || ctx.Err() != nil {
 			all = false
-			a.keep(nil)
+			a.keep(nil, nil)
 			continue
 		}
 		start := time.Now()
@@ -476,18 +497,25 @@ const minSiteShare = 8 * time.Second
 
 // exposed lists the sensitive files the site hands out, recognised by their
 // content (a 200 alone proves nothing on a site that answers everything).
-// It returns nil (unknown) when the site cannot be probed.
-func exposed(ctx context.Context, d collect.Deps, site hostedSite, dom string, checks []exposure.Check) []any {
+// pages are those of a tool that should be closed. Both are nil (unknown) when the site cannot be probed.
+func exposed(ctx context.Context, d collect.Deps, site hostedSite, dom string, checks []exposure.Check) (out, pages []any) {
 	if d.Probe == nil || site.ip == "" {
-		return nil
+		return nil, nil
 	}
 	p := siteProber(d.Probe, site.ssl)
 	canary, err := exposure.Canary(ctx, p, site.ip, dom)
-	files, _, failed := exposure.Files(ctx, p, site.ip, dom, checks, canary)
-	if len(files) == 0 && (err != nil || len(failed) > 0) {
-		return nil // some answers are missing: unknown, not clean
+	files, info, failed := exposure.Files(ctx, p, site.ip, dom, checks, canary)
+	partial := err != nil || len(failed) > 0
+	if !partial || len(info) > 0 {
+		pages = toAny(info)
+		for i, p := range info {
+			pages[i] = path.Base(p) // the folders before it are chosen by the customer
+		}
 	}
-	out := []any{}
+	if len(files) == 0 && partial {
+		return nil, pages // some answers are missing: unknown, not clean
+	}
+	out = []any{}
 	for _, f := range files {
 		// The address holds folder names chosen by the customer.
 		if siteText("exposed_files", f) != f {
@@ -495,7 +523,7 @@ func exposed(ctx context.Context, d collect.Deps, site hostedSite, dom string, c
 		}
 		out = append(out, f)
 	}
-	return out
+	return out, pages
 }
 
 // servedUnder finds the site whose document root holds the application

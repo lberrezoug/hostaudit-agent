@@ -269,7 +269,7 @@ func TestEnvToken(t *testing.T) {
 }
 
 func TestASiteTooLargeHidesNoneOfTheOthers(t *testing.T) {
-	m := fstest.MapFS{}
+	m := fstest.MapFS{"usr/sbin/plesk": &fstest.MapFile{}}
 	for i := range 50 {
 		m[fmt.Sprintf("var/www/vhosts/big.test/httpdocs/f%d", i)] = &fstest.MapFile{}
 	}

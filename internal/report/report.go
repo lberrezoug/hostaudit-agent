@@ -16,8 +16,9 @@ import (
 // firewall, remote backups, latest_dump_age_h counts successful backups only;
 // 1.7: inventory and audit modules; 1.8: servers without a control panel:
 // settings of nginx, Apache and PHP, exposure section, program behind each
-// open port, renewal of the certificates).
-const SchemaVersion = "1.8"
+// open port, renewal of the certificates; 1.9: Laravel, Symfony and WordPress on
+// servers without a control panel).
+const SchemaVersion = "1.9"
 
 // Status of one section.
 type Status string

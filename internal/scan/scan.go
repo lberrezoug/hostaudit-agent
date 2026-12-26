@@ -103,9 +103,9 @@ var (
 	exitGuard = regexp.MustCompile(`^\s*<\?php\s*(exit|die)\s*(\(\s*[0-9]*\s*\))?\s*;?\s*\?>`)
 )
 
-// harmless reports whether PHP in a static folder is one of the known
+// Harmless reports whether PHP in a static folder is one of the known
 // healthy forms: comments only, or data behind an exit with no other code.
-func harmless(b []byte) bool {
+func Harmless(b []byte) bool {
 	if commentsOnly(b) {
 		return true
 	}
@@ -415,7 +415,7 @@ func one(ctx context.Context, fsys fs.FS, now time.Time, l Limits, folder Folder
 				if err == nil {
 					suspicious = j.isPHP && Suspicious(b)
 					image = j.isImg && PHPInImage(b)
-					static = j.isPHP && InStaticDir(strings.TrimPrefix(j.p, folder.Dir+"/")) && (partial || !harmless(b))
+					static = j.isPHP && InStaticDir(strings.TrimPrefix(j.p, folder.Dir+"/")) && (partial || !Harmless(b))
 				}
 				mu.Lock()
 				switch {

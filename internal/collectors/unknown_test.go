@@ -228,11 +228,11 @@ func TestAppsNoneFoundIsEmptyList(t *testing.T) {
 
 func TestExposedIsUnknownWithoutAddressOrProber(t *testing.T) {
 	d := appsDeps(t)
-	if got := exposed(context.Background(), d, hostedSite{ssl: true}, "laravel.lab-php.test", nil); got != nil {
+	if got, _ := exposed(context.Background(), d, hostedSite{ssl: true}, "laravel.lab-php.test", nil); got != nil {
 		t.Errorf("no address: %v, want nil", got)
 	}
 	d.Probe = nil
-	if got := exposed(context.Background(), d, hostedSite{ip: "192.0.2.1", ssl: true}, "laravel.lab-php.test", nil); got != nil {
+	if got, _ := exposed(context.Background(), d, hostedSite{ip: "192.0.2.1", ssl: true}, "laravel.lab-php.test", nil); got != nil {
 		t.Errorf("no prober: %v, want nil", got)
 	}
 }
@@ -252,7 +252,7 @@ func TestAnExposedFileIsKeptWhenOtherProbesFail(t *testing.T) {
 		"a.test/.env":    {Code: 200, Body: []byte("APP_KEY=x\nDB_PASSWORD=y\n")},
 		"a.test/artisan": {Code: 503},
 	}, Defaults: map[string]probe.Response{"a.test": {Code: 404}}}
-	got := exposed(context.Background(), d, hostedSite{ip: "192.0.2.1", ssl: true}, "a.test", exposure.Laravel)
+	got, _ := exposed(context.Background(), d, hostedSite{ip: "192.0.2.1", ssl: true}, "a.test", exposure.Laravel)
 	if len(got) != 1 || got[0] != "/.env" {
 		t.Errorf("got %v, want the file that was found", got)
 	}
