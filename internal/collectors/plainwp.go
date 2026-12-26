@@ -26,11 +26,12 @@ var (
 )
 
 // plainWordPress is the "wordpress" section of a server without a control panel.
-// Extensions are not compared with a list of flaws.
+// The platform compares its plugins and themes with the known flaws.
 func plainWordPress(ctx context.Context, d collect.Deps) (map[string]any, error) {
 	apps, complete := findApps(ctx, d.FS)
 	sites, _ := plainHosted(d.FS)
 	insts, probes, unsearched := []any{}, appProbes{}, false
+	left := newExtensionBudget()
 	for _, a := range apps {
 		if a.kind != "wordpress" {
 			continue
@@ -43,7 +44,8 @@ func plainWordPress(ctx context.Context, d collect.Deps) (map[string]any, error)
 				}
 			}
 		}
-		moved := wpSettings(d.FS, a.dir, w)
+		moved, content := wpSettings(d.FS, a.dir, w)
+		wpExtensions(ctx, d.FS, a.dir, w, content, left)
 		switch {
 		case !uploadsMissing(d.FS, a.dir):
 			n, unreadable, ok := phpInUploads(ctx, d.FS, a.dir)
@@ -83,20 +85,21 @@ func plainWordPress(ctx context.Context, d collect.Deps) (map[string]any, error)
 
 // wpSettings reads wp-config.php, in the folder of WordPress or in the one above
 // (WordPress reads that one when it does not belong to another WordPress). moved
-// is true when the content may be kept in another folder than wp-content.
-func wpSettings(fsys fs.FS, dir string, w map[string]any) (moved bool) {
+// is true when the files sent may be kept in another folder than wp-content/uploads,
+// content when the plugins and themes may be.
+func wpSettings(fsys fs.FS, dir string, w map[string]any) (moved, content bool) {
 	name := dir + "/wp-config.php"
 	b, err := appFile(fsys, dir, "wp-config.php")
 	if errors.Is(err, fs.ErrNotExist) {
 		up := path.Dir(dir)
 		if _, e := fs.Lstat(fsys, up+"/wp-settings.php"); !errors.Is(e, fs.ErrNotExist) {
-			return true
+			return true, true
 		}
 		name = up + "/wp-config.php"
 		b, err = appFile(fsys, up, "wp-config.php")
 	}
 	if err != nil {
-		return true
+		return true, true
 	}
 	if readable, sure := readByAll(fsys, name); sure {
 		w["config_readable"] = readable
@@ -172,7 +175,8 @@ func wpSettings(fsys fs.FS, dir string, w map[string]any) (moved bool) {
 	} else {
 		w["database"] = "mysql"
 	}
-	return elsewhere || bytes.Contains(code, []byte("WP_CONTENT_DIR")) || bytes.Contains(code, []byte("UPLOADS"))
+	content = elsewhere || bytes.Contains(code, []byte("WP_CONTENT_DIR"))
+	return content || bytes.Contains(code, []byte("UPLOADS")), content || bytes.Contains(code, []byte("WP_PLUGIN_DIR")) || bytes.Contains(code, []byte("WPMU_PLUGIN_DIR"))
 }
 
 // braces returns how many blocks are open at a place of a PHP file, outside its strings.

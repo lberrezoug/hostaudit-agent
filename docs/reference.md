@@ -68,7 +68,12 @@ serve. For each of them, the agent reports:
 - Symfony: environment, debug mode, whether the profiler answers to anyone;
 - WordPress: debug mode, automatic updates, editing of the code from the administration, whether every account of
   the server can read `wp-config.php`, whether `wp-content/debug.log` can be downloaded, number of PHP files among the
-  uploads. The flaws of its extensions are not looked for.
+  uploads.
+
+For each WordPress, with or without a control panel, the agent also lists its plugins and themes: the name of their
+folder and their version, read in their header as WordPress does; the files of `mu-plugins`, which always run, are
+listed too. Whether a plugin is switched on is kept in the database, which is not read. When a part of them may be kept
+elsewhere, or could not be read, the list is marked as incomplete.
 
 What cannot be told is reported as unknown.
 

@@ -31,8 +31,10 @@ the address each site is served on, from the server itself: about twenty bounded
 hosted site (2 KB read at most, no redirect followed). A file counts as exposed only when its content
 is recognised, and that content never leaves the server. For Laravel and Node.js applications the
 lock files (`composer.lock`, `package-lock.json`) are read and only the names and versions of public
-packages are reported; private packages are counted, never named. Known vulnerabilities are looked up
-on the platform, in its own copy of the public databases.
+packages are reported; private packages are counted, never named. For WordPress, the first 8 KB of
+the plugins and the themes are read, and every one of them is named, with its version. Known vulnerabilities
+are looked up on the platform, in its own copy of the public databases; for WordPress plugins and themes, it
+asks a public source about those whose name is already public, and only their name is sent.
 
 Backups are never restored, opened or tested: the agent reads their list, their result and their date.
 For a remote storage (FTP, cloud) it reads the date of the last successful copy kept by Plesk, without

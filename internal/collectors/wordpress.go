@@ -73,7 +73,7 @@ func (WordPress) Collect(ctx context.Context, d collect.Deps) (map[string]any, e
 		}
 	}
 	var insts []any
-	unsearched := false
+	unsearched, left := false, newExtensionBudget()
 	for _, in := range list {
 		w := map[string]any{"outdated": in.OutdatedWp, "infected": in.Infected, "broken": in.Broken, "alive": in.Alive}
 		// The version, address and path come from files the site owner controls.
@@ -88,11 +88,16 @@ func (WordPress) Collect(ctx context.Context, d collect.Deps) (map[string]any, e
 		}
 		addProps(w, props[in.ID])
 		if in.FullPath != "" {
+			dir := strings.TrimPrefix(path.Clean(in.FullPath), "/")
+			_, content := wpSettings(d.FS, dir, map[string]any{})
+			wpExtensions(ctx, d.FS, dir, w, content, left)
 			if !uploadsMissing(d.FS, in.FullPath) {
 				n, unreadable, ok := phpInUploads(ctx, d.FS, in.FullPath)
 				addUploads(w, n, unreadable, ok)
 				unsearched = unsearched || !ok
 			}
+		} else {
+			w["extensions_partial"] = true
 		}
 		insts = append(insts, w)
 	}

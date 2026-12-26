@@ -55,6 +55,7 @@ The normal traces of the tools it runs, and the measured load, are described in
 | PHP and PHP-FPM settings | Yes | Yes |
 | HAProxy, Varnish, Caddy, lighttpd, OpenLiteSpeed | No | Version only |
 | WordPress: version, debug mode, automatic updates, rights of its settings | Yes, through WP Toolkit | Yes |
+| WordPress: plugins and themes, with their versions | Yes | Yes |
 | Laravel: version, debug mode, packages | Yes | Yes, with Horizon, Telescope, scheduled tasks and queue |
 | Symfony and other Composer projects | No | Yes |
 | Node.js | Yes | Planned |

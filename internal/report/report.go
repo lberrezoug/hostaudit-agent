@@ -17,7 +17,7 @@ import (
 // 1.7: inventory and audit modules; 1.8: servers without a control panel:
 // settings of nginx, Apache and PHP, exposure section, program behind each
 // open port, renewal of the certificates; 1.9: Laravel, Symfony and WordPress on
-// servers without a control panel).
+// servers without a control panel, plugins and themes of every WordPress).
 const SchemaVersion = "1.9"
 
 // Status of one section.

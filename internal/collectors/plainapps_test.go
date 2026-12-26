@@ -181,7 +181,7 @@ func TestPlainWordPress(t *testing.T) {
 		return first(t, collected(t, WordPress{}, m, probe.Fake{}), "instances")
 	}
 	got := asJSON(t, facts(head+"define('WP_DEBUG', false);\ndefine('DISALLOW_FILE_EDIT', true);"+tail, nil))
-	if got != `{"auto_updates":true,"config_readable":false,"database":"mysql","database_local":true,"debug":false,"domain":"blog.example.test","exposed_files":[],"file_edit":false,"php_in_uploads":0,"version":"6.8.1"}` {
+	if got != `{"auto_updates":true,"config_readable":false,"database":"mysql","database_local":true,"debug":false,"domain":"blog.example.test","exposed_files":[],"file_edit":false,"php_in_uploads":0,"plugins":[],"themes":[],"version":"6.8.1"}` {
 		t.Error(got)
 	}
 	for config, want := range map[string]string{
