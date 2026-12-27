@@ -177,7 +177,7 @@ func (s *fixSession) run(tty io.ReadWriter, enr upload.Enrollment) int {
 	fmt.Fprint(tty, text)
 	if count > 0 {
 		fmt.Fprintf(tty, "\n%s %s\n", say("Copies gardées dans", "Copies kept in"), s.j.Dir())
-		fmt.Fprintf(tty, say("Tapez « oui » pour lancer ces %d corrections, ou Entrée pour tout annuler : ", "Type \"yes\" to make these %d corrections, or Enter to cancel everything: "), count)
+		fmt.Fprintf(tty, say("Tapez « oui » pour lancer %d correction(s), ou Entrée pour tout annuler : ", "Type \"yes\" to make %d correction(s), or Enter to cancel everything: "), count)
 		if !readYes(tty) || !s.keepBinary(tty) {
 			fmt.Fprintln(tty, say("\nAnnulé : rien n'a changé sur ce serveur.", "\nCancelled: nothing was changed on this server."))
 			s.Report.State = "cancelled"

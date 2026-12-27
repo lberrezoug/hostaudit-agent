@@ -77,7 +77,7 @@ func Commands() []runner.Spec {
 		cmd("sshd-config", "/usr/sbin/sshd", "-T"),
 		cmd("sshd-test", "/usr/sbin/sshd", "-t"),
 		// _COMM and _UID are set by the journal itself: another account cannot write them.
-		cmd("ssh-key-logins", "/usr/bin/journalctl", "--since", "-30d", "--no-pager", "-q", "-o", "short-unix", "-n", "5000", "-g", "^Accepted publickey for ", "_UID=0", "_COMM=sshd", "_COMM=sshd-session"),
+		cmd("ssh-key-logins", "/usr/bin/journalctl", "--since", "-30d", "--no-pager", "-q", "-o", "short-unix", "-n", "20000", "-g", "^Accepted publickey for ", "_UID=0", "_COMM=sshd", "_COMM=sshd-session"),
 		cmd("crypto-policy", "/usr/bin/update-crypto-policies", "--show"),
 		arg(accountName, cmd("account", "/usr/bin/getent", "passwd", "{}")),
 		cmd("time-state", "/usr/bin/timedatectl", "show", "-p", "CanNTP", "-p", "NTP", "-p", "NTPSynchronized"),
