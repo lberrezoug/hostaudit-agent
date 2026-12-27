@@ -253,23 +253,26 @@ func TestSSHNeverClosesTheLastDoor(t *testing.T) {
 
 func TestOnlyAUsableKeyIsAProof(t *testing.T) {
 	for text, want := range map[string]bool{
-		key: true, `from="192.0.2.0/24",no-agent-forwarding ` + key: true, "  " + key: true,
+		key: true, "no-agent-forwarding,no-x11-forwarding " + key: true, `from="192.0.2.0/24" ` + key: false, `command="x" ` + key + key: false, "  " + key: true,
 		`command="/usr/bin/rsync --server" ` + key: false, "restrict " + key: false, "no-pty " + key: false, "# " + key: false,
 		`expiry-time="20200101" ` + key: false, `from="a",command="x" ` + key: false, `command="ssh-ed25519 AAAA" ` + key: false,
 	} {
 		s := sshServer(t, "Port 22\n")
 		s.put("root/.ssh/authorized_keys", text)
-		if _, ok := s.KeyLogin(context.Background()); ok != want {
+		if _, _, ok := s.KeyLogin(context.Background()); ok != want {
 			t.Errorf("%q: %v", text, ok)
 		}
 	}
+	if _, who, _ := sshServer(t, "Port 22\n").KeyLogin(context.Background()); who != "root, 192.0.2.7" {
+		t.Error(who)
+	}
 	// Keys in another place, set by the administrator.
 	s := sshServer(t, "Port 22\nAuthorizedKeysFile /etc/ssh/keys/%u\n")
-	if _, ok := s.KeyLogin(context.Background()); ok {
+	if _, _, ok := s.KeyLogin(context.Background()); ok {
 		t.Error("the file of another place has no key")
 	}
 	s.put("etc/ssh/keys/root", key)
-	if _, ok := s.KeyLogin(context.Background()); !ok {
+	if _, _, ok := s.KeyLogin(context.Background()); !ok {
 		t.Error("the key is there")
 	}
 }

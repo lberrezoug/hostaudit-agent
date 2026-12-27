@@ -31,7 +31,7 @@ a closed connection stops nothing. The audit then starts by itself, once, throug
 | Plesk | Fail2Ban, automatic updates, greylisting, SPF, DKIM, DMARC, SpamAssassin, outgoing limits, encrypted logins, mail log retention |
 
 Passwords are refused in SSH only when the system journal shows, in the last 30 days, an administrator who logged in
-with a key that is still there and opens a normal session. A key kept for one command, such as a backup, does not count.
+with a key that is still there and opens a normal session. A key kept for one command, such as a backup, or for one address does not count.
 On Red Hat systems, SHA-1 is removed from SSH as a whole, `hmac-sha1` included: very old SSH programs can no longer connect.
 
 ## Going back

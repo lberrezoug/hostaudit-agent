@@ -76,7 +76,7 @@ func (h *Host) sshPlan(ctx context.Context, kv map[string]string) Plan {
 	if m := kv["authenticationmethods"]; m != "" && m != "any" || h.sshMatch() {
 		return blocked("ssh_own_rules")
 	}
-	if _, ok := h.KeyLogin(ctx); !ok {
+	if _, _, ok := h.KeyLogin(ctx); !ok {
 		return blocked("no_key_login")
 	}
 	return ready(0)
@@ -101,16 +101,17 @@ func (h *Host) sshMatch() bool {
 	return false
 }
 
-var journalLogin = regexp.MustCompile(`^([0-9]{9,11})(?:\.[0-9]+)? \S+ sshd(?:-session)?\[[0-9]+\]: Accepted publickey for (\S+) from \S+ port [0-9]+ ssh2: \S+ SHA256:([A-Za-z0-9+/]{43})$`)
+var journalLogin = regexp.MustCompile(`^([0-9]{9,11})(?:\.[0-9]+)? \S+ sshd(?:-session)?\[[0-9]+\]: Accepted publickey for (\S+) from (\S+) port [0-9]+ ssh2: \S+ SHA256:([A-Za-z0-9+/]{43})$`)
 
 // KeyLogin finds the last SSH connection, in the last 30 days, of an
-// administrator with a key that is still there and opens a normal session.
+// administrator with a key that is still there and opens a normal session,
+// and says who it was: only a person knows whether this key is theirs.
 // Only the journal is believed: it says which program wrote each line, when
 // any account can write the words of sshd in the text logs.
-func (h *Host) KeyLogin(ctx context.Context) (time.Time, bool) {
+func (h *Host) KeyLogin(ctx context.Context) (at time.Time, who string, ok bool) {
 	kv, err := h.sshd(ctx)
 	if err != nil || kv["pubkeyauthentication"] == "no" {
-		return time.Time{}, false
+		return at, "", false
 	}
 	admins := h.administrators()
 	if r := kv["permitrootlogin"]; r == "no" || r == "forced-commands-only" {
@@ -122,17 +123,17 @@ func (h *Host) KeyLogin(ctx context.Context) (time.Time, bool) {
 	}
 	out, err := h.Out(ctx, "ssh-key-logins")
 	if err != nil {
-		return time.Time{}, false
+		return at, "", false
 	}
 	var last int64
 	for _, l := range strings.Split(out, "\n") {
-		if m := journalLogin.FindStringSubmatch(strings.TrimSpace(l)); m != nil && keys[m[2]][m[3]] {
+		if m := journalLogin.FindStringSubmatch(strings.TrimSpace(l)); m != nil && keys[m[2]][m[4]] {
 			if s, err := strconv.ParseInt(m[1], 10, 64); err == nil && s > last {
-				last = s
+				last, who = s, m[2]+", "+m[3]
 			}
 		}
 	}
-	return time.Unix(last, 0), last > 0
+	return time.Unix(last, 0), who, last > 0
 }
 
 // administrators are root and the members of the groups allowed to use sudo,
@@ -163,8 +164,8 @@ func (h *Host) administrators() map[string]string {
 var keyLine = regexp.MustCompile(`^(.*?)\s*\b((?:sk-)?(?:ssh|ecdsa)-[a-z0-9@.-]+)\s+([A-Za-z0-9+/]{40,}={0,2})(?:\s|$)`)
 
 // plainOptions still give a normal session, with the options without a value
-// or with one that restricts nothing but the origin and the forwardings.
-var plainOptions = regexp.MustCompile(`^(?:(?:no-)?(?:agent-forwarding|port-forwarding|x11-forwarding|user-rc)|pty|from="[^"]*"|environment="[^"]*")(?:,(?:(?:no-)?(?:agent-forwarding|port-forwarding|x11-forwarding|user-rc)|pty|from="[^"]*"|environment="[^"]*"))*$`)
+// or with one that restricts nothing but the forwardings.
+var plainOptions = regexp.MustCompile(`^(?:(?:no-)?(?:agent-forwarding|port-forwarding|x11-forwarding|user-rc)|pty|environment="[^"]*")(?:,(?:(?:no-)?(?:agent-forwarding|port-forwarding|x11-forwarding|user-rc)|pty|environment="[^"]*"))*$`)
 
 // sessionKeys are the fingerprints of the keys that open a normal session for
 // an account: a key kept for one command (backups) opens no door.
@@ -172,7 +173,7 @@ func (h *Host) sessionKeys(name, home, files string) map[string]bool {
 	if files == "" {
 		files = ".ssh/authorized_keys"
 	}
-	out := map[string]bool{}
+	out, refused := map[string]bool{}, map[string]bool{}
 	for _, f := range strings.Fields(files) {
 		f = strings.NewReplacer("%%", "%", "%h", home, "%u", name).Replace(f)
 		if !strings.HasPrefix(f, "/") {
@@ -185,13 +186,20 @@ func (h *Host) sessionKeys(name, home, files string) map[string]bool {
 		for _, l := range strings.Split(string(b), "\n") {
 			l = strings.TrimSpace(l)
 			m := keyLine.FindStringSubmatch(l)
-			if m == nil || strings.HasPrefix(l, "#") || m[1] != "" && !plainOptions.MatchString(strings.ToLower(m[1])) {
+			if m == nil || strings.HasPrefix(l, "#") {
 				continue
 			}
 			if raw, err := base64.StdEncoding.DecodeString(m[3]); err == nil {
 				s := sha256.Sum256(raw)
-				out[base64.RawStdEncoding.EncodeToString(s[:])] = true
+				id := base64.RawStdEncoding.EncodeToString(s[:])
+				out[id] = true
+				refused[id] = refused[id] || m[1] != "" && !plainOptions.MatchString(strings.ToLower(m[1]))
 			}
+		}
+	}
+	for id := range refused { // sshd obeys the first line of a key: one refused line is enough
+		if refused[id] {
+			delete(out, id)
 		}
 	}
 	return out

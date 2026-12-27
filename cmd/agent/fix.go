@@ -217,8 +217,12 @@ func (s *fixSession) run(tty io.ReadWriter, enr upload.Enrollment) int {
 	}
 	s.Report.Fixes = results
 	s.summary(screen, results)
-	if at := rebootAt(items); at >= 0 && !asked() && s.reboot(ctx, screen, at) {
-		return 0
+	if at := rebootAt(items); at >= 0 {
+		if asked() {
+			s.Report.Fixes[at].State, s.Report.Fixes[at].Reason = fix.Blocked, "stopped"
+		} else if s.reboot(ctx, screen, at) {
+			return 0
+		}
 	}
 	return s.finish(screen)
 }
@@ -233,10 +237,10 @@ func (s *fixSession) checks(ctx context.Context, tty io.Writer) {
 		}
 		fmt.Fprintf(tty, "  %s %s\n", mark, text)
 	}
-	if at, ok := h.KeyLogin(ctx); !ok {
+	if at, who, ok := h.KeyLogin(ctx); !ok {
 		line(false, say("aucune connexion SSH par clé vue en 30 jours", "no SSH connection with a key seen in 30 days"))
 	} else {
-		line(true, say("connexion SSH par clé vue le ", "SSH connection with a key seen on ")+at.Format("2006-01-02 15:04"))
+		line(true, say("connexion SSH par clé vue le ", "SSH connection with a key seen on ")+at.Format("2006-01-02 15:04")+" ("+who+")")
 	}
 	if free, ok := h.Free(s.env.Parent); ok {
 		line(free > 1<<30, fmt.Sprintf(say("place libre : %d Go", "free room: %d GB"), free>>30))
