@@ -183,7 +183,8 @@ even when the enrollment fails: download it again with a new code.
 | 5 | `run`: enrollment refused or the platform could not be reached (nothing was audited) |
 | 6 | `run`: the audit could not be sent (kept in `/root/hostaudit.json`) |
 
-`agent tick` is the pass started by the timer of a permanent agent, `agent uninstall` removes it.
+`agent tick` is the pass started by the timer of a permanent agent, `agent uninstall` removes it. `agent fix`,
+`agent resume` and `agent undo` belong to the corrections: see [corrections.md](corrections.md).
 
 Run the audit while the websites have visitors: PHP workers are measured every 5 seconds during the
 whole audit, and a site that never runs PHP during that time cannot be measured.

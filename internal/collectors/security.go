@@ -16,6 +16,7 @@ import (
 	"agent/internal/collect"
 	"agent/internal/privacy"
 	"agent/internal/runner"
+	"agent/internal/sshpolicy"
 )
 
 // Security reports SSH, Fail2ban, firewall, open ports, login attempts and antimalware.
@@ -29,7 +30,7 @@ func (Security) Collect(ctx context.Context, d collect.Deps) (map[string]any, er
 	var errs []string
 	f["service_certs"] = readServiceCerts(ctx, d.FS, time.Now())
 	if out, err := run(ctx, d, "sshd-config"); err == nil {
-		if s, err := parseSshd(out); err == nil {
+		if s, err := parseSshd(out, d.FS); err == nil {
 			f["sshd"] = s
 		} else {
 			errs = append(errs, err.Error())
@@ -101,7 +102,7 @@ func (Security) Collect(ctx context.Context, d collect.Deps) (map[string]any, er
 	return f, nil
 }
 
-func parseSshd(b []byte) (map[string]any, error) {
+func parseSshd(b []byte, fsys fs.FS) (map[string]any, error) {
 	kv := map[string]string{}
 	for _, l := range strings.Split(string(b), "\n") {
 		if k, v, ok := strings.Cut(strings.TrimSpace(l), " "); ok {
@@ -114,6 +115,9 @@ func parseSshd(b []byte) (map[string]any, error) {
 	if err != nil || kv["permitrootlogin"] == "" {
 		return nil, errors.New("unexpected sshd -T output")
 	}
+	policy, _ := fs.ReadFile(fsys, sshpolicy.PolicyFile)
+	service, _ := fs.ReadFile(fsys, sshpolicy.ServiceFile)
+	sshpolicy.Apply(kv, policy, service)
 	tries, _ := strconv.Atoi(kv["maxauthtries"])
 	return map[string]any{
 		"port":              port,

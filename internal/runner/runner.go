@@ -38,6 +38,8 @@ type Spec struct {
 	ExtraPattern *regexp.Regexp
 	// Stdin is sent unchanged to the command.
 	Stdin []byte
+	// Env is added to the small fixed environment of every command.
+	Env []string
 }
 
 // Result is what a command produced.
@@ -93,7 +95,7 @@ func (r *execRunner) Run(ctx context.Context, id string, extra ...string) (Resul
 	// Path and arguments come from the closed list of specs; extra arguments
 	// were checked against the spec's pattern above and cannot start with a dash.
 	cmd := exec.CommandContext(ctx, path, args...) // #nosec G204 -- closed command list (path resolved below /usr/bin or /usr/sbin only)
-	cmd.Env = []string{"LC_ALL=C", "PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
+	cmd.Env = append([]string{"LC_ALL=C", "PATH=/usr/sbin:/usr/bin:/sbin:/bin"}, spec.Env...)
 	cmd.Dir = "/"
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
@@ -119,6 +121,8 @@ func (r *execRunner) Run(ctx context.Context, id string, extra ...string) (Resul
 		return res, nil
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return res, ErrTimeout
+	case errors.Is(err, exec.ErrWaitDelay):
+		return res, nil // it ended well; a service it started kept its output open
 	case err != nil:
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {

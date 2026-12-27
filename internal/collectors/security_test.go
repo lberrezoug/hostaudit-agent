@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"agent/internal/collect"
 	"agent/internal/runner"
@@ -55,7 +56,7 @@ func TestListeningScope(t *testing.T) {
 }
 
 func TestSecurityUnexpectedSshdOutput(t *testing.T) {
-	if _, err := parseSshd([]byte("garbage")); err == nil {
+	if _, err := parseSshd([]byte("garbage"), fstest.MapFS{}); err == nil {
 		t.Fatal("want error")
 	}
 }
@@ -163,5 +164,16 @@ func TestImunifyAVWithItsImunify360Link(t *testing.T) {
 	}
 	if imunifyProduct([]byte(`{"license": {"license_type": "Imunify360"}}`)) != "imunify360" || imunifyProduct([]byte(`{}`)) != "" {
 		t.Error("product")
+	}
+}
+
+func TestTheAlgorithmsOfRedHat8AreThoseOfTheService(t *testing.T) {
+	out := []byte("port 22\npermitrootlogin yes\nciphers aes256-ctr\nmacs hmac-sha2-256\nkexalgorithms curve25519-sha256\n")
+	f, err := parseSshd(out, fstest.MapFS{"etc/crypto-policies/back-ends/opensshserver.config": {Data: []byte("CRYPTO_POLICY='-oCiphers=aes256-ctr,aes128-cbc -oMACs=hmac-sha2-256'")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if weak := f["weak_algorithms"].([]any); len(weak) != 1 || weak[0] != "aes128-cbc" {
+		t.Fatalf("got %v", weak)
 	}
 }

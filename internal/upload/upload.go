@@ -48,6 +48,12 @@ type Enrollment struct {
 	Mode string `json:"mode"`
 	// Schedule is the rhythm of a permanent agent, checked by the caller.
 	Schedule json.RawMessage `json:"schedule"`
+	// Reference, Fixes and Lang come with the mode "fix": the number of the
+	// request, the names of the corrections chosen (never how to make them) and
+	// the language of the screen. All are checked by the caller.
+	Reference string   `json:"reference"`
+	Fixes     []string `json:"fixes"`
+	Lang      string   `json:"lang"`
 }
 
 // Orders are the only things the platform can ask: an audit, a removal.
@@ -172,6 +178,16 @@ func (c *Client) Heartbeat(ctx context.Context, beat any, keyID string, priv ed2
 	var a Answer
 	err = c.signed(ctx, "/api/agent/heartbeat", body, false, keyID, priv, &a)
 	return a, err
+}
+
+// Fixes tells the platform what became of the corrections it asked for.
+func (c *Client) Fixes(ctx context.Context, report any, keyID string, priv ed25519.PrivateKey) error {
+	body, err := json.Marshal(report)
+	if err != nil {
+		return err
+	}
+	var ignored map[string]any
+	return c.signed(ctx, "/api/agent/fixes", body, false, keyID, priv, &ignored)
 }
 
 // Goodbye tells the platform that the agent was removed from the server.

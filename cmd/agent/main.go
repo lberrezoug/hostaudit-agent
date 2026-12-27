@@ -26,6 +26,8 @@ const usage = `usage:
   AUDIT_CODE=CODE agent run --platform https://HOST [--keep] [--foreground]
   agent tick        (permanent agent, started by its systemd timer)
   agent uninstall   (removes the permanent agent, even offline)
+  FIX_CODE=CODE agent fix --platform https://HOST   (asks before any change)
+  agent undo [CORRECTION...]   (from the folder of a request)
 `
 
 // memoryGoal is where the collector of the language works harder: under the limit
@@ -92,6 +94,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		return uninstall(stdout, stderr, hostPerm())
+	case "fix":
+		self, _ := os.Executable()
+		return fixCommand(args[1:], stderr, hostFix(self))
+	case "resume":
+		self, _ := os.Executable()
+		return resumeCommand(stderr, hostFix(self))
+	case "undo":
+		self, _ := os.Executable()
+		return undoCommand(args[1:], stderr, hostFix(self))
 	case "version":
 		fmt.Fprintln(stdout, buildinfo.String())
 		return 0

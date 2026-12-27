@@ -42,6 +42,8 @@ contacting that storage and without reading its credentials.
 
 ## What changes on the server
 
+This is about an audit. Corrections, which are a separate command, are in [corrections.md](corrections.md).
+
 No setting, package, account, scheduled task or file of a site is changed, no service is restarted and
 no address other than those of the server itself is contacted. This was checked on a test server by comparing every local
 disk before and after an audit, and by tracing every write, connection and SQL statement.

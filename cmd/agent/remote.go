@@ -123,6 +123,11 @@ func remote(args []string, stdout, stderr io.Writer, env remoteEnv) int {
 		fmt.Fprintf(stderr, "enrollment failed: %v\n", err)
 		return 5
 	}
+	if enr.Mode == "fix" {
+		// This command only reads: it never becomes the one that corrects.
+		fmt.Fprintln(stderr, "this code is for corrections: copy the whole command again from the platform")
+		return 5
+	}
 	fmt.Fprintf(stdout, "%s%s (%s).\n", enrolledMark, enr.Server, enr.Client)
 	if enr.Mode == "permanent" {
 		return installPermanent(stdout, stderr, env, *platform, enr, priv)

@@ -1,9 +1,11 @@
 # HostAudit Agent
 
-**A read-only audit agent for Linux servers: VPS or dedicated, with or without a control panel.**
+**An audit agent for Linux servers: VPS or dedicated, with or without a control panel. It reads; it corrects only
+what you accept on the server itself.**
 
 It looks at how a server is configured and maintained (system, security, websites, mail, databases,
-backups) and writes the facts in one JSON document. It changes no setting and restarts no service.
+backups) and writes the facts in one JSON document. An audit changes no setting and restarts no service.
+Corrections are a separate command, described in [docs/corrections.md](docs/corrections.md).
 
 The agent is one half of **HostAudit**, a service by
 [BERREZOUG IT Consulting](https://berrezoug-itconsulting.dz). The other half is the platform, which scores the
@@ -17,16 +19,22 @@ anyone responsible for a server can read exactly what runs on it before allowing
 3. **Update** the components it runs, starting with those that have known vulnerabilities.
 4. **Follow** it over time, when the agent is installed permanently.
 
-The agent does the audit and sends signs of life. The corrections are applied by a person.
+The agent does the audit and sends signs of life. A person applies the corrections, by hand or with the `fix`
+command of the agent for those it knows.
 
 It audits the server and what it hosts. It does not audit the network around it (routers, switches,
 office workstations), and it is not a penetration test.
 
 ## Guarantees
 
-- **Read-only.** No setting, package, account, scheduled task or website file is changed.
+- **An audit is read-only.** No setting, package, account, scheduled task or website file is changed. This holds for
+  the permanent agent too: it refuses to correct anything.
+- **No correction without a "yes" typed on the server.** The platform sends names of corrections from a closed list,
+  never a command, a file or a value. The agent shows what it will change, saves the previous state, checks the
+  result and goes back when the check fails.
 - **A fixed list of commands.** Only those of [`internal/runner/allowlist.go`](internal/runner/allowlist.go) can
-  run: no shell, a time limit for each, low CPU and disk priority. The platform cannot add one.
+  run: no shell, a time limit for each, low CPU and disk priority. Corrections have their own list,
+  [`internal/fix/commands.go`](internal/fix/commands.go). The platform cannot add one.
 - **No personal data, no secret.** Addresses, logins, mail subjects, passwords and keys are never written. A
   privacy filter checks every value before the document is saved.
 - **One destination.** The document goes over HTTPS, signed, to the platform named on the command line. It can
@@ -73,9 +81,7 @@ In this order; nothing below is available yet.
 1. **Servers without a control panel**, the rest of the chain of a web application:
    Docker, Traefik and Caddy; Node.js, Python and Java; PostgreSQL, Redis, MongoDB and Memcached; background jobs,
    administration tools and secrets left readable.
-2. **Assisted corrections**: the agent shows what it would change, and does nothing without a "yes" typed on the
-   server itself. It saves the previous state, checks the result and goes back if it fails. The permanent
-   agent stays read-only.
+2. **Corrections of websites**: certificates, HTTPS, PHP and WordPress.
 3. **cPanel**.
 
 ## Requirements
@@ -102,6 +108,12 @@ the code, the agent then removes itself or stays to follow the server.
 install -d -m 700 /root/audit
 cp dist/agent-linux-amd64 /root/audit/agent   # on the server
 /root/audit/agent audit --out /root/audit/audit.json
+```
+
+**To apply corrections** chosen on the platform, with a code that works once, for one hour:
+
+```bash
+curl -fsSL https://<platform>/install | FIX_CODE=XXXX-XXXX-XXXX-XXXX sh
 ```
 
 **To remove a permanent agent**, even without network:
