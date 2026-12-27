@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -224,13 +225,30 @@ func (t *Tx) Mkdir(path string, mode os.FileMode) error {
 			return err
 		}
 	}
+	// Going back would put aside a folder that was not made here.
+	if _, err := os.Lstat(real); !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%s is already there", real)
+	}
 	if err := t.note(&Step{Op: opAside, Path: real}); err != nil {
 		return err
 	}
 	if err := os.Mkdir(real, mode); err != nil {
 		return err
 	}
-	return os.Chmod(real, mode)
+	// Never by its name: the group of the logs could put a link there meanwhile.
+	d, err := os.OpenFile(real, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0) // #nosec G304 -- folder just made
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	info, err := d.Stat()
+	if err != nil {
+		return err
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Geteuid() {
+		return fmt.Errorf("%s was replaced", real)
+	}
+	return d.Chmod(mode)
 }
 
 var sysctlKey = regexp.MustCompile(`^(net|kernel|fs)(\.[a-z0-9_]+){1,4}$`)
@@ -295,7 +313,10 @@ var errModified = errors.New("modified since the correction")
 
 // commandError is a command of the way back that failed. When the change itself
 // had been refused, there is nothing to put back and it fails the same way.
-type commandError struct{ error }
+type commandError struct {
+	error
+	id string
+}
 
 func onlyCommands(err error) bool {
 	joined, ok := err.(interface{ Unwrap() []error })
@@ -303,7 +324,8 @@ func onlyCommands(err error) bool {
 		return false
 	}
 	for _, e := range joined.Unwrap() {
-		if _, ok := e.(commandError); !ok {
+		// A service that did not read its former settings again may still run with the new ones.
+		if c, ok := e.(commandError); !ok || c.id == "reload" || c.id == "restart" {
 			return false
 		}
 	}
@@ -365,7 +387,7 @@ func (h *Host) undoStep(ctx context.Context, j *Journal, s *Step) error {
 			return fmt.Errorf("%q is not a way back", s.ID)
 		}
 		if _, err := h.Out(ctx, s.ID, s.Args...); err != nil {
-			return commandError{err}
+			return commandError{err, s.ID}
 		}
 		return nil
 	default:

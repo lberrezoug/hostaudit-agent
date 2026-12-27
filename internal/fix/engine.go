@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -146,14 +147,18 @@ type Result struct {
 
 // Run makes the corrections that are ready, one after the other. A failure
 // puts the former state back and the next one goes on.
-func Run(ctx context.Context, h *Host, j *Journal, items []Item, screen io.Writer, tx Texts) []Result {
+// Once stop answers true, those left are not started.
+func Run(ctx context.Context, h *Host, j *Journal, items []Item, stop func() bool, screen io.Writer, tx Texts) []Result {
 	var results []Result
 	done := map[string]Result{}
 	n := 0
 	for _, it := range items {
 		res := Result{ID: it.ID, State: it.Plan.State, Reason: it.Plan.Reason}
 		switch {
-		case it.Plan.State != Ready || it.ID == Reboot:
+		case it.Plan.State != Ready:
+		case stop():
+			res.State, res.Reason = Blocked, "stopped"
+		case it.ID == Reboot:
 		case it.With != "":
 			n++
 			res.State, res.Reason = done[it.With].State, done[it.With].Reason
@@ -219,6 +224,8 @@ func check(ctx context.Context, h *Host, a Action) error {
 	return nil
 }
 
+var accountUnit = regexp.MustCompile(`^(user@|user-runtime-dir@)|\.(scope|slice)$`)
+
 // failedUnits are the services down, as systemd sees them.
 func (h *Host) failedUnits(ctx context.Context) map[string]bool {
 	out, err := h.Out(ctx, "failed-units")
@@ -227,7 +234,8 @@ func (h *Host) failedUnits(ctx context.Context) map[string]bool {
 	}
 	m := map[string]bool{}
 	for _, l := range strings.Split(out, "\n") {
-		if f := strings.Fields(l); len(f) > 0 {
+		// The sessions of the accounts are not services of the server: any account can make its own fail.
+		if f := strings.Fields(l); len(f) > 0 && !accountUnit.MatchString(f[0]) {
 			m[f[0]] = true
 		}
 	}

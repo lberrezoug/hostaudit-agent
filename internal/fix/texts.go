@@ -58,6 +58,7 @@ var titles = map[string][2]string{
 // reasons: why a correction was left or undone.
 var reasons = map[string][2]string{
 	"change_failed":         {"une étape a échoué", "a step failed"},
+	"stopped":               {"arrêté avant cette correction", "stopped before this correction"},
 	"check_failed":          {"le contrôle après le changement a échoué", "the check after the change failed"},
 	"service_failed":        {"un service est tombé en panne après le changement", "a service failed after the change"},
 	"config_refused":        {"le programme a refusé le nouveau réglage", "the program refused the new setting"},

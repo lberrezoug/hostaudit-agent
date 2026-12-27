@@ -250,3 +250,27 @@ func TestARestartThatCannotBePlannedLeavesNothing(t *testing.T) {
 		t.Fatal("the key must be gone")
 	}
 }
+
+func TestARestartThatCameTooLateRunsNoAudit(t *testing.T) {
+	w := fixSetup(t, enrollFix, "oui\n", fakeCommands{"reboot": 0, "daemon-reload": 0, "resume-on": 0, "resume-off": 0})
+	if err := os.WriteFile(filepath.Join(w.dir, "root/run/reboot-required"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.run(t, 0)
+	w.env.Now = func() time.Time { return time.Now().Add(7 * time.Hour) }
+	if code := resumeCommand(io.Discard, w.env); code != 1 || w.audits != 0 {
+		t.Fatal(code, w.audits)
+	}
+	if _, err := os.Stat(w.env.Resume); !os.IsNotExist(err) {
+		t.Fatal("the key must be gone")
+	}
+}
+
+func TestNothingIsCorrectedWhenTheProgramCannotBeKept(t *testing.T) {
+	w := fixSetup(t, enrollFix, "oui\n", fakeCommands{})
+	w.env.Self = filepath.Join(w.dir, "absent")
+	w.run(t, 0)
+	if w.setting() != "0" || len(w.reports) != 1 || w.reports[0].State != "cancelled" {
+		t.Fatalf("%s %+v", w.setting(), w.reports)
+	}
+}

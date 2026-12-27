@@ -16,7 +16,8 @@ terminal. An audit and the permanent agent never correct anything.
 6. It sends the result, then a new audit. Only this audit says that a correction is verified.
 
 When a restart of the server was chosen, it comes last, one minute after the message on the screen
-(`shutdown -c` stops it). The audit then starts by itself, once, through a systemd unit that removes itself.
+(`shutdown -c` stops it). `Ctrl-C` stops after the correction being made;
+a closed connection stops nothing. The audit then starts by itself, once, through a systemd unit that removes itself.
 
 ## What it can correct
 
@@ -29,7 +30,9 @@ When a restart of the server was chosen, it comes last, one minute after the mes
 | Updates | Security updates, then the restart when the system asks for it |
 | Plesk | Fail2Ban, automatic updates, greylisting, SPF, DKIM, DMARC, SpamAssassin, outgoing limits, encrypted logins, mail log retention |
 
-Passwords are refused in SSH only when a login with a key was seen in the last 30 days.
+Passwords are refused in SSH only when the system journal shows, in the last 30 days, an administrator who logged in
+with a key that is still there and opens a normal session. A key kept for one command, such as a backup, does not count.
+On Red Hat systems, SHA-1 is removed from SSH as a whole, `hmac-sha1` included: very old SSH programs can no longer connect.
 
 ## Going back
 

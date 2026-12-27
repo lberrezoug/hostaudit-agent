@@ -47,9 +47,14 @@ type fixEnv struct {
 
 func hostFix(self string) fixEnv {
 	name, _ := os.Hostname()
+	// Reserved to root everywhere; on Red Hat, SELinux lets systemd start a program from libexec.
+	resume := "/usr/lib/hostaudit-resume"
+	if info, err := os.Lstat("/usr/libexec"); err == nil && info.IsDir() {
+		resume = "/usr/libexec/hostaudit-resume"
+	}
 	ip, _, _ := strings.Cut(os.Getenv("SSH_CONNECTION"), " ")
 	return fixEnv{
-		Self: self, Parent: "/root", Resume: "/usr/local/lib/hostaudit-resume", Units: "/etc/systemd/system",
+		Self: self, Parent: "/root", Resume: resume, Units: "/etc/systemd/system",
 		Host: fix.NewHost(ip), Client: upload.New, Getenv: os.Getenv,
 		Audit: func(a []string, o, e io.Writer) int {
 			return audit(a, o, e, auditEnv{Run: runner.New(runner.Allowlist()), FS: safefs.NewRoot("/"), Modules: collectors.Modules(), Probe: probe.NewLocal()})
@@ -149,6 +154,7 @@ type resumeState struct {
 	Lang     string             `json:"lang"`
 	Deep     bool               `json:"deep"`
 	Down     int                `json:"down"` // services down before the restart
+	At       time.Time          `json:"at"`
 	Report   fixReport          `json:"report"`
 }
 
@@ -172,7 +178,7 @@ func (s *fixSession) run(tty io.ReadWriter, enr upload.Enrollment) int {
 	if count > 0 {
 		fmt.Fprintf(tty, "\n%s %s\n", say("Copies gardées dans", "Copies kept in"), s.j.Dir())
 		fmt.Fprintf(tty, say("Tapez « oui » pour lancer ces %d corrections, ou Entrée pour tout annuler : ", "Type \"yes\" to make these %d corrections, or Enter to cancel everything: "), count)
-		if !readYes(tty) {
+		if !readYes(tty) || !s.keepBinary(tty) {
 			fmt.Fprintln(tty, say("\nAnnulé : rien n'a changé sur ce serveur.", "\nCancelled: nothing was changed on this server."))
 			s.Report.State = "cancelled"
 			s.send(tty)
@@ -182,22 +188,36 @@ func (s *fixSession) run(tty io.ReadWriter, enr upload.Enrollment) int {
 		}
 	} else {
 		fmt.Fprintln(tty, say("\nRien à changer.", "\nNothing to change."))
+		s.keepBinary(tty)
 	}
-	// A closed connection or Ctrl-C no longer stops the work half-way.
+	// A closed connection stops nothing; Ctrl-C stops after the correction being made.
 	stop := make(chan os.Signal, 8)
 	signal.Notify(stop, syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGTSTP)
 	defer signal.Stop(stop)
 	screen := &patient{to: tty, log: s.logFile()}
 	defer screen.close()
 	fmt.Fprintln(screen)
-	s.keepBinary(screen)
-	results := fix.Run(ctx, h, s.j, items, screen, s.tx)
+	stopped := false
+	asked := func() bool {
+		for {
+			select {
+			case sig := <-stop:
+				if !stopped && (sig == syscall.SIGINT || sig == syscall.SIGTERM) {
+					stopped = true
+					fmt.Fprintln(screen, say("Arrêt demandé : les corrections suivantes ne sont pas faites.", "Stop asked: the next corrections are not made."))
+				}
+			default:
+				return stopped
+			}
+		}
+	}
+	results := fix.Run(ctx, h, s.j, items, asked, screen, s.tx)
 	for _, id := range unknown {
 		results = append(results, fix.Result{ID: id, State: fix.Blocked, Reason: "unknown_fix"})
 	}
 	s.Report.Fixes = results
 	s.summary(screen, results)
-	if at := rebootAt(items); at >= 0 && s.reboot(ctx, screen, at) {
+	if at := rebootAt(items); at >= 0 && !asked() && s.reboot(ctx, screen, at) {
 		return 0
 	}
 	return s.finish(screen)
@@ -215,8 +235,6 @@ func (s *fixSession) checks(ctx context.Context, tty io.Writer) {
 	}
 	if at, ok := h.KeyLogin(ctx); !ok {
 		line(false, say("aucune connexion SSH par clé vue en 30 jours", "no SSH connection with a key seen in 30 days"))
-	} else if at.IsZero() {
-		line(true, say("connexion SSH par clé vue récemment", "SSH connection with a key seen lately"))
 	} else {
 		line(true, say("connexion SSH par clé vue le ", "SSH connection with a key seen on ")+at.Format("2006-01-02 15:04"))
 	}
@@ -228,8 +246,23 @@ func (s *fixSession) checks(ctx context.Context, tty io.Writer) {
 	}
 }
 
+const answerTime = 15 * time.Minute
+
+func flushInput(f *os.File) {
+	c, err := f.SyscallConn()
+	if err != nil {
+		return
+	}
+	const tcflsh, tciflush = 0x540B, 0
+	_ = c.Control(func(fd uintptr) { _, _, _ = syscall.Syscall(syscall.SYS_IOCTL, fd, tcflsh, tciflush) })
+}
+
 // readYes reads one line: only the whole word starts the corrections.
 func readYes(tty io.Reader) bool {
+	if f, ok := tty.(*os.File); ok {
+		flushInput(f)                                     // what was typed or pasted before the question is no answer
+		_ = f.SetReadDeadline(time.Now().Add(answerTime)) // the other audits of this server wait meanwhile
+	}
 	line, err := bufio.NewReader(io.LimitReader(tty, 200)).ReadString('\n')
 	if err != nil {
 		return false
@@ -269,13 +302,19 @@ func (s *fixSession) logFile() *os.File {
 const keptName = "hostaudit-agent"
 
 // keepBinary moves this program beside the copies: it is the one that undoes.
-func (s *fixSession) keepBinary(screen io.Writer) {
-	if s.env.Self == "" {
-		return
+// Without it, nothing is corrected.
+func (s *fixSession) keepBinary(screen io.Writer) bool {
+	kept := filepath.Join(s.Dir, keptName)
+	err := os.Rename(s.env.Self, kept)
+	if err != nil { // on another disk
+		if err = copyFile(s.env.Self, kept, 0o700); err == nil {
+			_ = os.Remove(s.env.Self)
+		}
 	}
-	if err := os.Rename(s.env.Self, filepath.Join(s.Dir, keptName)); err != nil {
+	if err != nil {
 		fmt.Fprintf(screen, "%s: %v\n", s.tx.Say("programme non gardé avec les copies", "program not kept with the copies"), err)
 	}
+	return err == nil
 }
 
 func (s *fixSession) summary(screen io.Writer, results []fix.Result) {
@@ -300,6 +339,9 @@ func rebootAt(items []fix.Item) int {
 	return -1
 }
 
+// resumeTime is shorter than the life of the key on the platform.
+const resumeTime = 6 * time.Hour
+
 const resumeUnit = `[Unit]
 Description=HostAudit audit after the restart
 After=network-online.target multi-user.target
@@ -310,6 +352,7 @@ Type=oneshot
 ExecStart=%s resume
 Nice=10
 TimeoutStartSec=6h
+ExecStopPost=/bin/rm -f %s
 
 [Install]
 WantedBy=multi-user.target
@@ -356,6 +399,7 @@ func (s *fixSession) prepareResume(ctx context.Context) error {
 	if err := os.Mkdir(s.env.Resume, 0o700); err != nil {
 		return err
 	}
+	s.At = s.env.Now()
 	b, err := json.Marshal(s.resumeState)
 	if err != nil {
 		return err
@@ -367,7 +411,7 @@ func (s *fixSession) prepareResume(ctx context.Context) error {
 	if err := copyFile(filepath.Join(s.Dir, keptName), bin, 0o700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(s.env.Units, fix.ResumeUnit), []byte(fmt.Sprintf(resumeUnit, bin)), 0o644); err != nil { // #nosec G306 -- a systemd unit, readable like the others
+	if err := os.WriteFile(filepath.Join(s.env.Units, fix.ResumeUnit), []byte(fmt.Sprintf(resumeUnit, bin, filepath.Join(s.env.Resume, "state.json"))), 0o644); err != nil { // #nosec G306 -- a systemd unit, readable like the others
 		return err
 	}
 	if !s.env.Host.OK(ctx, "daemon-reload") || !s.env.Host.OK(ctx, "resume-on") {
@@ -495,6 +539,11 @@ func resumeCommand(stderr io.Writer, env fixEnv) int {
 	defer s.dropResume(ctx)
 	if release, ok := lockRun(env.LockPath); ok {
 		defer release()
+	}
+	// The restart was cancelled, then came for another reason: this audit is no longer expected.
+	if age := env.Now().Sub(s.At); age < 0 || age > resumeTime {
+		fmt.Fprintln(stderr, "too late after the corrections: no audit")
+		return 1
 	}
 	screen := &patient{to: stderr, log: s.logFile()}
 	defer screen.close()

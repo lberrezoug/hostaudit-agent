@@ -3,6 +3,8 @@ package fix
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"net"
 	"os"
@@ -105,7 +107,7 @@ func (s *server) correct(ids ...string) (map[string]Result, *Journal) {
 		s.t.Fatalf("unknown: %v", unknown)
 	}
 	out := map[string]Result{}
-	for _, r := range Run(context.Background(), s.Host, j, items, &bytes.Buffer{}, TextsFor("fr")) {
+	for _, r := range Run(context.Background(), s.Host, j, items, func() bool { return false }, &bytes.Buffer{}, TextsFor("fr")) {
 		out[r.ID] = r
 	}
 	return out, j
@@ -126,7 +128,16 @@ func (s *server) want(got Result, state State, reason string) {
 	}
 }
 
-const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEX admin\n"
+const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEE admin\n"
+
+func fingerprint() string {
+	raw, err := base64.StdEncoding.DecodeString(strings.Fields(key)[1])
+	if err != nil {
+		panic(err)
+	}
+	s := sha256.Sum256(raw)
+	return base64.RawStdEncoding.EncodeToString(s[:])
+}
 
 const debian = "ID=ubuntu\nID_LIKE=debian\nPRETTY_NAME=\"Ubuntu 24.04\"\n"
 const alma = "ID=\"almalinux\"\nID_LIKE=\"rhel centos fedora\"\n"
@@ -166,7 +177,7 @@ func sshServer(t *testing.T, config string) *server {
 		}
 		return out, 0
 	}
-	s.on["ssh-key-logins"] = says("1766829123.123456 host sshd[12]: Accepted publickey for root from 192.0.2.7 port 51000 ssh2: ED25519 SHA256:x\n", 0)
+	s.on["ssh-key-logins"] = says("1766829123.123456 host sshd[12]: Accepted publickey for root from 192.0.2.7 port 51000 ssh2: ED25519 SHA256:"+fingerprint()+"\n", 0)
 	s.on["sshd-test"] = says("", 0)
 	s.on["reload"] = says("", 0)
 	return s
@@ -209,11 +220,18 @@ func TestSSHNeverClosesTheLastDoor(t *testing.T) {
 	}{
 		"no key login seen": {func(s *server) { s.on["ssh-key-logins"] = says("", 1) }, "no_key_login"},
 		"a login of another user": {func(s *server) {
-			s.on["ssh-key-logins"] = says("1766829123.1 h sshd[1]: Accepted publickey for web from 192.0.2.7 port 5 ssh2\n", 0)
+			s.on["ssh-key-logins"] = says("1766829123.1 h sshd[1]: Accepted publickey for web from 192.0.2.7 port 5 ssh2: ED25519 SHA256:"+fingerprint()+"\n", 0)
 		}, "no_key_login"},
 		"the key was removed": {func(s *server) { s.put("root/.ssh/authorized_keys", "# nothing\n") }, "no_key_login"},
 		"a forged line": {func(s *server) {
-			s.on["ssh-key-logins"] = says("1766829123.1 h sshd[1]: Invalid user x: Accepted publickey for root from 192.0.2.7 port 5\n", 0)
+			s.on["ssh-key-logins"] = says("1766829123.1 h sshd[1]: Invalid user x: Accepted publickey for root from 192.0.2.7 port 5 ssh2: ED25519 SHA256:"+fingerprint()+"\n", 0)
+		}, "no_key_login"},
+		"a line in the text logs, that any account can write": {func(s *server) {
+			s.on["ssh-key-logins"] = says("", 1)
+			s.put("var/log/auth.log", "Dec 27 09:12:01 host sshd[12]: Accepted publickey for root from 192.0.2.7 port 51000 ssh2: ED25519 SHA256:"+fingerprint()+"\n")
+		}, "no_key_login"},
+		"a login with another key": {func(s *server) {
+			s.on["ssh-key-logins"] = says("1766829123.1 h sshd[1]: Accepted publickey for root from 192.0.2.7 port 5 ssh2: ED25519 SHA256:"+strings.Repeat("A", 43)+"\n", 0)
 		}, "no_key_login"},
 		"rules of its own": {func(s *server) {
 			s.put("etc/ssh/sshd_config.d/a.conf", "Match User backup\n PasswordAuthentication yes\n")
@@ -233,12 +251,63 @@ func TestSSHNeverClosesTheLastDoor(t *testing.T) {
 	}
 }
 
-func TestAKeyLoginInTheTextLogsIsEnough(t *testing.T) {
+func TestOnlyAUsableKeyIsAProof(t *testing.T) {
+	for text, want := range map[string]bool{
+		key: true, `from="192.0.2.0/24",no-agent-forwarding ` + key: true, "  " + key: true,
+		`command="/usr/bin/rsync --server" ` + key: false, "restrict " + key: false, "no-pty " + key: false, "# " + key: false,
+		`expiry-time="20200101" ` + key: false, `from="a",command="x" ` + key: false, `command="ssh-ed25519 AAAA" ` + key: false,
+	} {
+		s := sshServer(t, "Port 22\n")
+		s.put("root/.ssh/authorized_keys", text)
+		if _, ok := s.KeyLogin(context.Background()); ok != want {
+			t.Errorf("%q: %v", text, ok)
+		}
+	}
+	// Keys in another place, set by the administrator.
+	s := sshServer(t, "Port 22\nAuthorizedKeysFile /etc/ssh/keys/%u\n")
+	if _, ok := s.KeyLogin(context.Background()); ok {
+		t.Error("the file of another place has no key")
+	}
+	s.put("etc/ssh/keys/root", key)
+	if _, ok := s.KeyLogin(context.Background()); !ok {
+		t.Error("the key is there")
+	}
+}
+
+func TestAListOfAlgorithmsChosenHereIsOnlyShortened(t *testing.T) {
+	s := sshServer(t, "Port 22\nCiphers aes256-ctr,aes128-cbc\n")
+	res, _ := s.correct("ssh.weak_algorithms")
+	s.want(res["ssh.weak_algorithms"], Done, "")
+	if got := s.file("etc/ssh/sshd_config"); !strings.Contains(got, "\nCiphers aes256-ctr\nMACs -hmac-md5-etm@openssh.com\n") {
+		t.Fatal(got)
+	}
+}
+
+func TestAFailedSessionOfAnAccountIsNotAService(t *testing.T) {
+	s := newServer(t, nil)
+	s.on["failed-units"] = says("user@1000.service loaded failed failed x\nsession-3.scope loaded failed failed x\n", 0)
+	if n, ok := s.FailedUnits(context.Background()); !ok || n != 0 {
+		t.Fatal(n, ok)
+	}
+}
+
+func TestStopLeavesTheNextCorrections(t *testing.T) {
 	s := sshServer(t, "Port 22\n")
-	s.on["ssh-key-logins"] = says("", 1)
-	s.put("var/log/auth.log", "Dec 27 09:12:01 host sshd[12]: Accepted publickey for root from 192.0.2.7 port 51000 ssh2\n")
-	res, _ := s.correct("ssh.password_login")
-	s.want(res["ssh.password_login"], Done, "")
+	items, _ := Select(context.Background(), s.Host, []string{"ssh.password_login", "ssh.root_login"})
+	n := 0
+	res := Run(context.Background(), s.Host, s.journal(), items, func() bool { n++; return n > 1 }, &bytes.Buffer{}, TextsFor("fr"))
+	s.want(res[0], Done, "")
+	s.want(res[1], Blocked, "stopped")
+}
+
+func TestAFolderMadeByOthersIsNotTouched(t *testing.T) {
+	s := newServer(t, nil)
+	s.put("var/log/journal/x", "1")
+	j := s.journal()
+	rec := j.record("logs.persistent")
+	if err := (&Tx{Host: s.Host, j: j, rec: rec}).Mkdir("/var/log/journal", 0o755); err == nil || len(rec.Steps) != 0 {
+		t.Fatal("must be refused before anything is recorded")
+	}
 }
 
 func TestARefusedSettingIsUndone(t *testing.T) {

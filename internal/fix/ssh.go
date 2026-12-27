@@ -1,12 +1,14 @@
 package fix
 
 import (
-	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"net"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -99,66 +101,38 @@ func (h *Host) sshMatch() bool {
 	return false
 }
 
-var (
-	journalLogin = regexp.MustCompile(`^([0-9]{9,11})(?:\.[0-9]+)? \S+ sshd(?:-session)?\[[0-9]+\]: Accepted publickey for (\S+) from \S+ port [0-9]+`)
-	fileLogin    = regexp.MustCompile(`^(?:[A-Z][a-z]{2} +[0-9]+ [0-9:]{8}|[0-9]{4}-[0-9]{2}-\S+) \S+ sshd(?:-session)?\[[0-9]+\]: Accepted publickey for (\S+) from \S+ port [0-9]+`)
-)
+var journalLogin = regexp.MustCompile(`^([0-9]{9,11})(?:\.[0-9]+)? \S+ sshd(?:-session)?\[[0-9]+\]: Accepted publickey for (\S+) from \S+ port [0-9]+ ssh2: \S+ SHA256:([A-Za-z0-9+/]{43})$`)
 
-// KeyLogin finds the last SSH connection with a key, in the last 30 days, of
-// an administrator who still has a key. The date is zero when it is not known.
+// KeyLogin finds the last SSH connection, in the last 30 days, of an
+// administrator with a key that is still there and opens a normal session.
+// Only the journal is believed: it says which program wrote each line, when
+// any account can write the words of sshd in the text logs.
 func (h *Host) KeyLogin(ctx context.Context) (time.Time, bool) {
 	kv, err := h.sshd(ctx)
 	if err != nil || kv["pubkeyauthentication"] == "no" {
 		return time.Time{}, false
 	}
 	admins := h.administrators()
-	if kv["permitrootlogin"] == "no" {
+	if r := kv["permitrootlogin"]; r == "no" || r == "forced-commands-only" {
 		delete(admins, "root")
 	}
-	keyed := map[string]bool{}
+	keys := map[string]map[string]bool{}
 	for name, home := range admins {
-		keyed[name] = h.hasKey(home, kv["authorizedkeysfile"])
+		keys[name] = h.sessionKeys(name, home, kv["authorizedkeysfile"])
 	}
-	var last time.Time
-	found := false
-	if out, err := h.Out(ctx, "ssh-key-logins"); err == nil {
-		for _, l := range strings.Split(out, "\n") {
-			if m := journalLogin.FindStringSubmatch(l); m != nil && keyed[m[2]] {
-				if s, err := strconv.ParseInt(m[1], 10, 64); err == nil && s > last.Unix() {
-					last, found = time.Unix(s, 0), true
-				}
+	out, err := h.Out(ctx, "ssh-key-logins")
+	if err != nil {
+		return time.Time{}, false
+	}
+	var last int64
+	for _, l := range strings.Split(out, "\n") {
+		if m := journalLogin.FindStringSubmatch(strings.TrimSpace(l)); m != nil && keys[m[2]][m[3]] {
+			if s, err := strconv.ParseInt(m[1], 10, 64); err == nil && s > last {
+				last = s
 			}
 		}
 	}
-	if found {
-		return last, true
-	}
-	// Without a journal kept on the disk: the text logs, turned every week.
-	for _, name := range []string{"/var/log/auth.log", "/var/log/secure", "/var/log/auth.log.1"} {
-		if h.keyLoginIn(name, keyed) {
-			return time.Time{}, true
-		}
-	}
-	return time.Time{}, false
-}
-
-func (h *Host) keyLoginIn(name string, keyed map[string]bool) bool {
-	f, err := openRegular(h.abs(name))
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	if info, err := f.Stat(); err != nil || h.Now().Sub(info.ModTime()) > 30*24*time.Hour {
-		return false
-	}
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	for sc.Scan() {
-		if m := fileLogin.FindStringSubmatch(sc.Text()); m != nil && keyed[m[1]] {
-			return true
-		}
-	}
-	return false
+	return time.Unix(last, 0), last > 0
 }
 
 // administrators are root and the members of the groups allowed to use sudo,
@@ -185,24 +159,42 @@ func (h *Host) administrators() map[string]string {
 	return out
 }
 
-var keyLine = regexp.MustCompile(`(?m)^[^#\n]*(ssh-(rsa|ed25519|dss)|ecdsa-sha2-\S+|sk-(ssh|ecdsa)-\S+) [A-Za-z0-9+/=]{40,}`)
+// keyLine cuts a line of authorized_keys: options, type, key.
+var keyLine = regexp.MustCompile(`^(.*?)\s*\b((?:sk-)?(?:ssh|ecdsa)-[a-z0-9@.-]+)\s+([A-Za-z0-9+/]{40,}={0,2})(?:\s|$)`)
 
-func (h *Host) hasKey(home, files string) bool {
+// plainOptions still give a normal session, with the options without a value
+// or with one that restricts nothing but the origin and the forwardings.
+var plainOptions = regexp.MustCompile(`^(?:(?:no-)?(?:agent-forwarding|port-forwarding|x11-forwarding|user-rc)|pty|from="[^"]*"|environment="[^"]*")(?:,(?:(?:no-)?(?:agent-forwarding|port-forwarding|x11-forwarding|user-rc)|pty|from="[^"]*"|environment="[^"]*"))*$`)
+
+// sessionKeys are the fingerprints of the keys that open a normal session for
+// an account: a key kept for one command (backups) opens no door.
+func (h *Host) sessionKeys(name, home, files string) map[string]bool {
 	if files == "" {
 		files = ".ssh/authorized_keys"
 	}
+	out := map[string]bool{}
 	for _, f := range strings.Fields(files) {
-		if strings.Contains(f, "%") {
-			return true // another place, set by the administrator: the connection seen is enough
-		}
+		f = strings.NewReplacer("%%", "%", "%h", home, "%u", name).Replace(f)
 		if !strings.HasPrefix(f, "/") {
 			f = path.Join(home, f)
 		}
-		if b, err := h.Read(f); err == nil && keyLine.Match(b) {
-			return true
+		b, err := h.Read(f)
+		if err != nil {
+			continue
+		}
+		for _, l := range strings.Split(string(b), "\n") {
+			l = strings.TrimSpace(l)
+			m := keyLine.FindStringSubmatch(l)
+			if m == nil || strings.HasPrefix(l, "#") || m[1] != "" && !plainOptions.MatchString(strings.ToLower(m[1])) {
+				continue
+			}
+			if raw, err := base64.StdEncoding.DecodeString(m[3]); err == nil {
+				s := sha256.Sum256(raw)
+				out[base64.RawStdEncoding.EncodeToString(s[:])] = true
+			}
 		}
 	}
-	return false
+	return out
 }
 
 func (h *Host) sshUnit() string {
@@ -298,6 +290,28 @@ func weakIn(list string) []string {
 	return out
 }
 
+func without(list string, drop []string) string {
+	var out []string
+	for _, a := range strings.Split(list, ",") {
+		if a = strings.TrimSpace(a); a != "" && !slices.Contains(drop, a) {
+			out = append(out, a)
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+// sshChose tells whether the files of sshd already set this list.
+func (h *Host) sshChose(setting string) bool {
+	line := regexp.MustCompile(`(?mi)^\s*` + setting + `[\s=]`)
+	names, _ := h.glob("/etc/ssh/sshd_config.d", ".conf")
+	for _, n := range append(names, sshdConfig) {
+		if b, err := h.Read(n); err == nil && line.Match(b) {
+			return true
+		}
+	}
+	return false
+}
+
 func lookAlgorithms(ctx context.Context, h *Host) Plan {
 	kv, err := h.sshd(ctx)
 	if err != nil {
@@ -342,7 +356,17 @@ func applyAlgorithms(ctx context.Context, t *Tx) error {
 		}
 		var lines []string
 		for _, f := range [][2]string{{"Ciphers", "ciphers"}, {"MACs", "macs"}, {"KexAlgorithms", "kexalgorithms"}} {
-			if weak := weakIn(kv[f[1]]); len(weak) > 0 {
+			weak := weakIn(kv[f[1]])
+			switch {
+			case len(weak) == 0:
+			case t.sshChose(f[0]):
+				// "-" starts from the list of the program: a list chosen here is only shortened.
+				keep := without(kv[f[1]], weak)
+				if keep == "" {
+					return reasonError("ssh_own_rules")
+				}
+				lines = append(lines, f[0]+" "+keep)
+			default:
 				lines = append(lines, f[0]+" -"+strings.Join(weak, ","))
 			}
 		}
