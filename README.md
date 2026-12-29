@@ -67,7 +67,7 @@ The normal traces of the tools it runs, and the measured load, are described in
 | Laravel: version, debug mode, packages | Yes | Yes, with Horizon, Telescope, scheduled tasks and queue |
 | Symfony and other Composer projects | No | Yes |
 | Node.js | Yes | Planned |
-| Docker | Number of containers | Number of containers |
+| Docker | Containers: account, privileges, open ports, memory, age of the image; never their content | The same |
 
 When another control panel manages the server (cPanel, DirectAdmin, ISPConfig, HestiaCP, Zimbra), the parts it
 configures its own way are left out.

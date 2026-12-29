@@ -45,7 +45,7 @@ func Modules() []collect.Module {
 	always := func(inventory.Inventory) (bool, string) { return true, "" }
 	return []collect.Module{
 		{Name: "system", Collectors: []collect.Collector{System{}, Security{}, Hardening{}, Integrity{}}, Applies: always},
-		{Name: "software", Collectors: []collect.Collector{Software{}}, Applies: always},
+		{Name: "software", Collectors: []collect.Collector{Software{}, Containers{}}, Applies: always},
 		{Name: "plesk", Collectors: []collect.Collector{Plesk{}}, Applies: plesk},
 		{Name: "backups", Collectors: []collect.Collector{Backups{}}, Applies: known()},
 		{Name: "mail", Collectors: []collect.Collector{Mail{}}, Applies: known("postfix")},

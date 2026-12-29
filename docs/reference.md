@@ -12,7 +12,7 @@ cloud-init...), main services and local firewall tools. It then runs the **audit
 | Module | Sections | Runs when |
 |---|---|---|
 | `system` | `system`, `security`, `hardening`, `integrity` | always |
-| `software` | `software` | always |
+| `software` | `software`, `containers` | always |
 | `plesk` | `plesk` | Plesk is installed |
 | `backups` | `backups` | always (*) |
 | `mail` | `mail` | Postfix is installed (*) |
@@ -27,7 +27,8 @@ Zimbra): it writes these settings its own way, and the agent leaves them alone.
 |---|---|
 | System | OS version, pending security updates, reboot required, disks, memory, time sync, failed services |
 | Security | SSH settings and weak algorithms, firewall, Fail2ban, extra root accounts, recent SSH keys, suspicious scheduled tasks, ImunifyAV or Imunify360: date and size of the last full scan, schedule, detections (signature, site, log or not; never the path); refused SSH and panel logins and addresses banned by Fail2ban in the last 24 hours (counters only) |
-| Software | names and versions of the installed system packages and which ones come from another repository, so that the platform can compare them with the public lists of vulnerabilities; versions of the main services; number of Docker containers (never their names or content) |
+| Software | names and versions of the installed system packages and which ones come from another repository, so that the platform can compare them with the public lists of vulnerabilities; versions of the main services |
+| Containers | Docker: version, accounts that may control it; for each container: name, Compose project, image and tag, age of the image, state, restarts, memory limit, published ports, and whether it runs as `root`, is privileged or can control Docker. Podman is only recognised. Traefik and Caddy: whether their administration is open, and the names of the sites of Caddy. See below |
 | Hardening | accounts without password, sudo without password, kernel network and memory settings, SELinux or AppArmor, `/tmp` options, `/etc/ld.so.preload`, programs run or set-user-ID files in temporary folders, persistent logs, auditd (counts and flags only) |
 | Integrity (`--deep`) | altered system packages, web shells, PHP hidden in images or placed in upload, image and style folders of websites |
 | Plesk | version, license, automatic updates, two-factor authentication of administrators, restriction of the panel to some networks (policy and number of networks, never the addresses), ModSecurity, Advisor |
@@ -55,6 +56,10 @@ For each open port, the agent reports the name of the program, its system accoun
 from `/proc`. It never reads their environment, which can hold passwords. It looks at command lines for two
 things only, and reports none of them: the title PHP-FPM gives its own processes, to measure their memory, and
 the `artisan` commands of Laravel, to know whether the scheduled tasks and the queue of a site run.
+
+Docker is asked for each field by its name. Its variables, command lines and labels can hold passwords: they are
+never read, except the two labels Compose writes for the project and the service. Of the arguments of a container, Docker
+only answers whether `--api.insecure` is one of them. The content of a container is not read.
 
 Laravel, Symfony, WordPress and the other Composer projects are looked for in the folders that nginx and Apache
 serve. For each of them, the agent reports:
@@ -167,7 +172,7 @@ cp agent-linux-amd64 /root/audit/agent
 |---|---|
 | `--out FILE` | File to write. It must not exist yet; it is created with mode 0600. |
 | `--deep` | Adds the slower integrity checks (`dpkg -V`, scan of website files). |
-| `--only a,b` | Runs only these collectors: `system`, `security`, `hardening`, `integrity`, `plesk`, `web`, `mail`, `database`, `backups`, `apps`, `exposure`, `wordpress`, `dns`, `ha`, `logs`, `software`. |
+| `--only a,b` | Runs only these collectors: `system`, `security`, `hardening`, `integrity`, `plesk`, `web`, `mail`, `database`, `backups`, `apps`, `exposure`, `wordpress`, `dns`, `ha`, `logs`, `software`, `containers`. |
 
 `agent version` prints the version. `agent run` takes `--platform`, the code in `AUDIT_CODE` (or `--code`, visible to
 other local users in `ps`) and, for tests, `--keep` (the binary is not removed). The binary is removed

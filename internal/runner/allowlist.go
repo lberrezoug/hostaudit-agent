@@ -31,6 +31,19 @@ const (
 // pmmDumpQuery asks pmmcli for the server-level dumps in the default local storage.
 var pmmDumpQuery = []byte(`<?xml version="1.0"?><dump-list-query><dumps-storage-credentials storage-type="local"><root-dir>/var/lib/psa/dumps</root-dir></dumps-storage-credentials><object-specification type="server" guid="" name=""/></dump-list-query>`)
 
+const docker = "/usr/bin/docker"
+
+const containerFields = `[{{json .Id}},{{json .Name}},{{json .Config.Image}},{{json .Image}},{{json .Config.User}},{{json .State.Status}},{{json .State.StartedAt}},{{json .State.Pid}},` +
+	`{{json .RestartCount}},{{json .HostConfig.RestartPolicy.Name}},{{json .HostConfig.Memory}},{{json .HostConfig.Privileged}},{{json .HostConfig.NetworkMode}},` +
+	`{{json .HostConfig.PidMode}},{{json .NetworkSettings.Ports}},{{json (index .Config.Labels "com.docker.compose.project")}},{{json (index .Config.Labels "com.docker.compose.service")}},` +
+	`"{{range .Mounts}}{{if eq .Source "/" "/run" "/var" "/var/run" "/run/docker.sock" "/var/run/docker.sock"}}1{{end}}{{end}}",` +
+	`"{{range .Args}}{{if eq . "--api.insecure" "--api.insecure=true"}}1{{end}}{{end}}"]`
+
+var (
+	dockerID    = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	dockerImage = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+)
+
 func p(id string, args ...string) Spec { return Spec{ID: id, Path: plesk, Args: args} }
 
 // dbQueries only read; they run through Plesk or, without it, through the
@@ -97,6 +110,15 @@ func Allowlist() []Spec {
 		{ID: "rpm-owner", Path: "/usr/bin/rpm", Args: []string{"-qf", "--queryformat", `%{NAME}\n`, "{}"}, ExtraPattern: pleskFile},
 		{ID: "dpkg-owner", Path: "/usr/bin/dpkg", Args: []string{"-S", "{}"}, ExtraPattern: pleskFile},
 		{ID: "dpkg-verify", Path: "/usr/bin/dpkg", Args: []string{"-V"}, Timeout: 600 * time.Second},
+		// Docker (docs.docker.com/reference/cli/docker): each field is asked by its
+		// name. Variables, command lines and other labels are never asked for: they
+		// can hold passwords. The template only answers "1" when it finds one of
+		// these arguments or one of these folders.
+		{ID: "docker-info", Path: docker, Args: []string{"info", "--format", `[{{json .ServerVersion}},{{json .SecurityOptions}}]`}},
+		{ID: "docker-ids", Path: docker, Args: []string{"ps", "--all", "--quiet", "--no-trunc"}},
+		{ID: "docker-unhealthy", Path: docker, Args: []string{"ps", "--quiet", "--no-trunc", "--filter", "health=unhealthy"}},
+		{ID: "docker-inspect", Path: docker, Args: []string{"container", "inspect", "--format", containerFields}, ExtraPattern: dockerID, Timeout: 60 * time.Second},
+		{ID: "docker-images", Path: docker, Args: []string{"image", "inspect", "--format", `[{{json .Id}},{{json .Created}}]`}, ExtraPattern: dockerImage, Timeout: 60 * time.Second},
 		{ID: "imunify-version", Path: "/usr/bin/imunify-antivirus", Args: []string{"version"}, Timeout: 60 * time.Second},
 		{ID: "imunify-malicious", Path: "/usr/bin/imunify-antivirus", Args: []string{"malware", "malicious", "list", "--json", "--limit", "500"}, Timeout: 60 * time.Second},
 		{ID: "imunify-scans", Path: "/usr/bin/imunify-antivirus", Args: []string{"malware", "on-demand", "list", "--json", "--limit", "500"}, Timeout: 60 * time.Second},
