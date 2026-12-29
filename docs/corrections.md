@@ -29,10 +29,28 @@ a closed connection stops nothing. The audit then starts by itself, once, throug
 | Database | Slow query log, safe writing to the disk, larger temporary tables, without a restart |
 | Updates | Security updates, then the restart when the system asks for it |
 | Plesk | Fail2Ban, automatic updates, greylisting, SPF, DKIM, DMARC, SpamAssassin, outgoing limits, encrypted logins, mail log retention |
+| Sites, with Plesk | Let's Encrypt certificate in place of an expired, expiring or self-signed one, HTTP sent to HTTPS, PHP settings of Performance Booster, version of PHP hidden, protection headers |
+| WordPress, with Plesk | Update of WordPress, update of its plugins and themes, through WP Toolkit |
+| WordPress, without a panel | `wp-config.php`: errors hidden, code editor blocked, security updates on, rights of the file. A public `debug.log` is put aside |
+| Laravel | Debug mode off |
 
 Passwords are refused in SSH only when the system journal shows, in the last 30 days, an administrator who logged in
 with a key that is still there and opens a normal session. A key kept for one command, such as a backup, or for one address does not count.
 On Red Hat systems, SHA-1 is removed from SSH as a whole, `hmac-sha1` included: very old SSH programs can no longer connect.
+
+### Sites
+
+Each site is opened before and after its change, from the server itself. One that answers worse is put back at once;
+the others keep the correction, which is then reported as done in part.
+
+- **Files of a site** (`.env`, `wp-config.php`) are read and written by a second process that has given up `root` for the
+  account of the site. A link placed by a hacked site leads nowhere.
+- **Certificates** are asked for once. A paid certificate, one shared with other addresses, or a name that does not lead
+  to this server is left to be done by hand.
+- **HSTS** starts with one day, as browsers remember it. It is never added with a certificate they refuse.
+- **WordPress updates** start with a backup by WP Toolkit. Every plugin and theme that has an update on WordPress.org gets
+  it; paid ones are left. Going back installs the former versions again and touches no content.
+- **Laravel**: the file kept by `artisan config:cache` is removed, so that `.env` is read. Run the command again when it suits.
 
 ## Going back
 

@@ -12,6 +12,7 @@ import (
 
 	"agent/internal/buildinfo"
 	"agent/internal/collectors"
+	"agent/internal/fix"
 	"agent/internal/permanent"
 	"agent/internal/probe"
 	"agent/internal/runner"
@@ -103,6 +104,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "undo":
 		self, _ := os.Executable()
 		return undoCommand(args[1:], stderr, hostFix(self))
+	case "site-file": // started by the corrections only, to act with the account of a site
+		return fix.SiteFile(args[1:], os.Stdin, stdout)
 	case "version":
 		fmt.Fprintln(stdout, buildinfo.String())
 		return 0

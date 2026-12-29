@@ -25,34 +25,48 @@ func (t Texts) pick(p [2]string) string {
 // titles: what each correction does, in French then in English. %d is the
 // number found on this server.
 var titles = map[string][2]string{
-	"ssh.password_login":        {"SSH : refuser les mots de passe, garder les clés", "SSH: refuse passwords, keep keys"},
-	"ssh.root_login":            {"SSH : root seulement avec une clé", "SSH: root with a key only"},
-	"ssh.weak_algorithms":       {"SSH : retirer %d algorithme(s) faible(s)", "SSH: remove %d weak algorithm(s)"},
-	"kernel.network":            {"Système : %d protection(s) réseau", "System: %d network protection(s)"},
-	"kernel.memory":             {"Système : %d protection(s) mémoire", "System: %d memory protection(s)"},
-	"logs.auditd":               {"Installer et démarrer auditd", "Install and start auditd"},
-	"logs.persistent":           {"Garder les journaux du système sur le disque", "Keep the system logs on the disk"},
-	"system.time_sync":          {"Mettre l'horloge à l'heure automatiquement", "Keep the clock on time automatically"},
-	"security.fail2ban":         {"Fail2Ban : bloquer les essais de mots de passe", "Fail2Ban: block password guessing"},
-	"security.cron_orphans":     {"Mettre de côté %d tâche(s) d'un compte supprimé", "Put aside %d task(s) of a deleted account"},
-	"resources.nginx_workers":   {"nginx : utiliser tous les processeurs", "nginx: use every processor"},
-	"web.version_disclosure":    {"Serveur web : masquer la version", "Web server: hide the version"},
-	"panel.autoupdates":         {"Plesk : mises à jour automatiques", "Plesk: automatic updates"},
-	"mail.greylisting":          {"E-mail : liste grise (premier message retardé de quelques minutes)", "Mail: greylisting (first message delayed by a few minutes)"},
-	"mail.spf":                  {"E-mail : contrôle SPF, sans rien refuser", "Mail: SPF check, nothing refused"},
-	"mail.dkim":                 {"E-mail : autoriser la signature DKIM", "Mail: allow DKIM signing"},
-	"mail.dmarc":                {"E-mail : contrôle DMARC des messages reçus", "Mail: DMARC check of received messages"},
-	"mail.spamassassin":         {"E-mail : filtre antispam SpamAssassin", "Mail: SpamAssassin filter"},
-	"mail.outgoing_limits":      {"E-mail : 20 messages par heure et par boîte", "Mail: 20 messages an hour for each mailbox"},
-	"mail.cleartext_auth":       {"E-mail : refuser les mots de passe non chiffrés", "Mail: refuse unencrypted passwords"},
-	"mail.weak_auth_mechanisms": {"E-mail : retirer %d méthode(s) de connexion ancienne(s)", "Mail: remove %d old login method(s)"},
-	"mail.log_coverage":         {"E-mail : garder le journal plus longtemps", "Mail: keep the log longer"},
-	"db.slow_log":               {"Base de données : journal des requêtes lentes", "Database: slow query log"},
-	"db.flush_log_durability":   {"Base de données : écriture sûre sur le disque", "Database: safe writing to the disk"},
-	"resources.db_tmp_disk":     {"Base de données : 64 Mo pour les tables temporaires", "Database: 64 MB for temporary tables"},
-	"system.security_updates":   {"Installer %d mise(s) à jour de sécurité", "Install %d security update(s)"},
-	"packages.exploited":        {"Failles déjà exploitées : %d mise(s) à jour de sécurité", "Exploited flaws: %d security update(s)"},
-	Reboot:                      {"Redémarrer le serveur, en dernier", "Restart the server, last"},
+	"ssh.password_login":              {"SSH : refuser les mots de passe, garder les clés", "SSH: refuse passwords, keep keys"},
+	"ssh.root_login":                  {"SSH : root seulement avec une clé", "SSH: root with a key only"},
+	"ssh.weak_algorithms":             {"SSH : retirer %d algorithme(s) faible(s)", "SSH: remove %d weak algorithm(s)"},
+	"kernel.network":                  {"Système : %d protection(s) réseau", "System: %d network protection(s)"},
+	"kernel.memory":                   {"Système : %d protection(s) mémoire", "System: %d memory protection(s)"},
+	"logs.auditd":                     {"Installer et démarrer auditd", "Install and start auditd"},
+	"logs.persistent":                 {"Garder les journaux du système sur le disque", "Keep the system logs on the disk"},
+	"system.time_sync":                {"Mettre l'horloge à l'heure automatiquement", "Keep the clock on time automatically"},
+	"security.fail2ban":               {"Fail2Ban : bloquer les essais de mots de passe", "Fail2Ban: block password guessing"},
+	"security.cron_orphans":           {"Mettre de côté %d tâche(s) d'un compte supprimé", "Put aside %d task(s) of a deleted account"},
+	"resources.nginx_workers":         {"nginx : utiliser tous les processeurs", "nginx: use every processor"},
+	"web.version_disclosure":          {"Serveur web : masquer la version", "Web server: hide the version"},
+	"panel.autoupdates":               {"Plesk : mises à jour automatiques", "Plesk: automatic updates"},
+	"mail.greylisting":                {"E-mail : liste grise (premier message retardé de quelques minutes)", "Mail: greylisting (first message delayed by a few minutes)"},
+	"mail.spf":                        {"E-mail : contrôle SPF, sans rien refuser", "Mail: SPF check, nothing refused"},
+	"mail.dkim":                       {"E-mail : autoriser la signature DKIM", "Mail: allow DKIM signing"},
+	"mail.dmarc":                      {"E-mail : contrôle DMARC des messages reçus", "Mail: DMARC check of received messages"},
+	"mail.spamassassin":               {"E-mail : filtre antispam SpamAssassin", "Mail: SpamAssassin filter"},
+	"mail.outgoing_limits":            {"E-mail : 20 messages par heure et par boîte", "Mail: 20 messages an hour for each mailbox"},
+	"mail.cleartext_auth":             {"E-mail : refuser les mots de passe non chiffrés", "Mail: refuse unencrypted passwords"},
+	"mail.weak_auth_mechanisms":       {"E-mail : retirer %d méthode(s) de connexion ancienne(s)", "Mail: remove %d old login method(s)"},
+	"mail.log_coverage":               {"E-mail : garder le journal plus longtemps", "Mail: keep the log longer"},
+	"db.slow_log":                     {"Base de données : journal des requêtes lentes", "Database: slow query log"},
+	"db.flush_log_durability":         {"Base de données : écriture sûre sur le disque", "Database: safe writing to the disk"},
+	"resources.db_tmp_disk":           {"Base de données : 64 Mo pour les tables temporaires", "Database: 64 MB for temporary tables"},
+	"system.security_updates":         {"Installer %d mise(s) à jour de sécurité", "Install %d security update(s)"},
+	"packages.exploited":              {"Failles déjà exploitées : %d mise(s) à jour de sécurité", "Exploited flaws: %d security update(s)"},
+	"sites.cert_expired":              {"Sites : remplacer %d certificat(s) expiré(s) par Let's Encrypt", "Sites: replace %d expired certificate(s) with Let's Encrypt"},
+	"sites.cert_self_signed":          {"Sites : remplacer %d certificat(s) auto-signé(s) par Let's Encrypt", "Sites: replace %d self-signed certificate(s) with Let's Encrypt"},
+	"sites.cert_expiring":             {"Sites : renouveler %d certificat(s) qui expire(nt) bientôt", "Sites: renew %d certificate(s) about to expire"},
+	"sites.https_redirect":            {"Sites : passer %d site(s) de HTTP à HTTPS", "Sites: send %d site(s) from HTTP to HTTPS"},
+	"php.not_optimized":               {"PHP : accélérer %d site(s) avec Performance Booster", "PHP: speed up %d site(s) with Performance Booster"},
+	"php.expose":                      {"PHP : masquer la version sur %d site(s)", "PHP: hide the version on %d site(s)"},
+	"web.security_headers":            {"Sites : en-têtes de protection sur %d site(s)", "Sites: protection headers on %d site(s)"},
+	"apps.laravel_debug":              {"Laravel : couper le mode debug de %d application(s)", "Laravel: turn the debug mode of %d application(s) off"},
+	"wordpress.debug":                 {"WordPress : ne plus montrer les erreurs de %d site(s)", "WordPress: stop showing the errors of %d site(s)"},
+	"wordpress.file_edit":             {"WordPress : bloquer l'éditeur de code de %d site(s)", "WordPress: block the code editor of %d site(s)"},
+	"wordpress.auto_updates":          {"WordPress : mises à jour de sécurité automatiques, %d site(s)", "WordPress: automatic security updates, %d site(s)"},
+	"wordpress.config_rights":         {"WordPress : protéger le fichier des mots de passe, %d site(s)", "WordPress: protect the file of the passwords, %d site(s)"},
+	"wordpress.outdated":              {"WordPress : mettre à jour %d site(s), sauvegarde avant", "WordPress: update %d site(s), backup first"},
+	"wordpress.vulnerable_extensions": {"WordPress : mettre à jour les extensions de %d site(s), sauvegarde avant", "WordPress: update the extensions of %d site(s), backup first"},
+	Reboot:                            {"Redémarrer le serveur, en dernier", "Restart the server, last"},
 }
 
 // reasons: why a correction was left or undone.
@@ -100,6 +114,24 @@ var reasons = map[string][2]string{
 	"reboot_not_needed":     {"aucun redémarrage n'est demandé", "no restart is needed"},
 	"reboot_refused":        {"le redémarrage n'a pas pu être programmé", "the restart could not be planned"},
 	"reboot_stopped":        {"une mise à jour a échoué : à regarder avant de redémarrer", "an update failed: to be looked at before a restart"},
+	"needs_plain":           {"réglage à faire dans WP Toolkit avec Plesk", "to be set in WP Toolkit with Plesk"},
+	"sslit_missing":         {"l'extension SSL It! manque dans Plesk", "the SSL It! extension is missing in Plesk"},
+	"cert_paid":             {"certificat payant : à renouveler chez son vendeur", "paid certificate: to be renewed by its seller"},
+	"cert_names":            {"certificat commun à d'autres adresses : à renouveler à la main", "certificate shared with other addresses: to be renewed by hand"},
+	"cert_refused":          {"Let's Encrypt a refusé le certificat", "Let's Encrypt refused the certificate"},
+	"cert_first":            {"certificat à corriger d'abord", "certificate to be corrected first"},
+	"dns_elsewhere":         {"l'adresse du site ne mène pas à ce serveur", "the address of the site does not lead to this server"},
+	"https_loops":           {"le site renvoie lui-même vers HTTP : son adresse est à corriger d'abord", "the site itself sends to HTTP: its address is to be corrected first"},
+	"site_error":            {"la page d'accueil du site répond par une erreur", "the home page of the site answers with an error"},
+	"site_silent":           {"le site ne répondait pas avant", "the site did not answer before"},
+	"site_worse":            {"le site répondait moins bien après le changement", "the site answered worse after the change"},
+	"site_unknown":          {"adresse du site introuvable", "address of the site not found"},
+	"site_file_unsafe":      {"fichier du site d'un autre propriétaire, ou illisible", "file of the site of another owner, or not readable"},
+	"site_file_unclear":     {"réglage écrit d'une façon inhabituelle", "setting written in an unusual way"},
+	"site_infected":         {"site signalé comme infecté : à nettoyer d'abord", "site reported as infected: to be cleaned first"},
+	"backup_failed":         {"la sauvegarde du site a échoué", "the backup of the site failed"},
+	"wordpress_unreadable":  {"WordPress n'a pas répondu", "WordPress did not answer"},
+	"extension_left":        {"des extensions restent à mettre à jour à la main (payantes, ou PHP trop ancien)", "some extensions are left to be updated by hand (paid, or PHP too old)"},
 	"unknown_fix":           {"correction inconnue de cet agent", "correction unknown to this agent"},
 }
 
@@ -125,14 +157,28 @@ func (t Texts) Say(fr, en string) string { return t.pick([2]string{fr, en}) }
 
 // shorts are the titles that hold a number, without it.
 var shorts = map[string][2]string{
-	"ssh.weak_algorithms":       {"SSH : algorithmes faibles", "SSH: weak algorithms"},
-	"kernel.network":            {"Système : protections réseau", "System: network protections"},
-	"kernel.memory":             {"Système : protections mémoire", "System: memory protections"},
-	"security.cron_orphans":     {"Tâches d'un compte supprimé", "Tasks of a deleted account"},
-	"mail.greylisting":          {"E-mail : liste grise", "Mail: greylisting"},
-	"mail.weak_auth_mechanisms": {"E-mail : méthodes de connexion anciennes", "Mail: old login methods"},
-	"system.security_updates":   {"Mises à jour de sécurité", "Security updates"},
-	"packages.exploited":        {"Failles déjà exploitées", "Exploited flaws"},
+	"ssh.weak_algorithms":             {"SSH : algorithmes faibles", "SSH: weak algorithms"},
+	"kernel.network":                  {"Système : protections réseau", "System: network protections"},
+	"kernel.memory":                   {"Système : protections mémoire", "System: memory protections"},
+	"security.cron_orphans":           {"Tâches d'un compte supprimé", "Tasks of a deleted account"},
+	"mail.greylisting":                {"E-mail : liste grise", "Mail: greylisting"},
+	"mail.weak_auth_mechanisms":       {"E-mail : méthodes de connexion anciennes", "Mail: old login methods"},
+	"sites.cert_expired":              {"Sites : certificats expirés", "Sites: expired certificates"},
+	"sites.cert_self_signed":          {"Sites : certificats auto-signés", "Sites: self-signed certificates"},
+	"sites.cert_expiring":             {"Sites : certificats qui expirent bientôt", "Sites: certificates about to expire"},
+	"sites.https_redirect":            {"Sites : passage de HTTP à HTTPS", "Sites: from HTTP to HTTPS"},
+	"php.not_optimized":               {"PHP : Performance Booster", "PHP: Performance Booster"},
+	"php.expose":                      {"PHP : version masquée", "PHP: version hidden"},
+	"web.security_headers":            {"Sites : en-têtes de protection", "Sites: protection headers"},
+	"apps.laravel_debug":              {"Laravel : mode debug", "Laravel: debug mode"},
+	"wordpress.debug":                 {"WordPress : erreurs montrées", "WordPress: errors shown"},
+	"wordpress.file_edit":             {"WordPress : éditeur de code", "WordPress: code editor"},
+	"wordpress.auto_updates":          {"WordPress : mises à jour automatiques", "WordPress: automatic updates"},
+	"wordpress.config_rights":         {"WordPress : fichier des mots de passe", "WordPress: file of the passwords"},
+	"wordpress.outdated":              {"WordPress : mise à jour", "WordPress: update"},
+	"wordpress.vulnerable_extensions": {"WordPress : extensions", "WordPress: extensions"},
+	"system.security_updates":         {"Mises à jour de sécurité", "Security updates"},
+	"packages.exploited":              {"Failles déjà exploitées", "Exploited flaws"},
 }
 
 // Short is the title of a result line.
@@ -149,6 +195,8 @@ func (t Texts) state(r Result) string {
 		return t.Say("fait et contrôlé", "done and checked")
 	case Already:
 		return t.Say("déjà en place", "already in place")
+	case Partial:
+		return t.Say("en partie : ", "in part: ") + t.Reason(r.Reason)
 	case Reverted:
 		return t.Say("annulé : ", "undone: ") + t.Reason(r.Reason)
 	case Failed:
@@ -197,6 +245,9 @@ func (t Texts) Show(items []Item, unknown []string) (text string, count int) {
 			if it.Plan.State == Ready {
 				count++
 				fmt.Fprintf(&b, "  %2d  %s\n", count, t.Title(it.ID, it.Plan.N))
+				if it.Plan.Detail != "" {
+					fmt.Fprintf(&b, "      %s\n", it.Plan.Detail)
+				}
 				if it.ID == "system.security_updates" || it.ID == "packages.exploited" && it.With == "" {
 					fmt.Fprintf(&b, "      %s\n", t.Say("Pas de retour automatique : avez-vous un instantané du serveur ?", "No automatic way back: do you have a snapshot of the server?"))
 				}

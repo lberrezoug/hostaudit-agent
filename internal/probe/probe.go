@@ -23,6 +23,7 @@ type Cert struct {
 	NotAfter   time.Time
 	Issuer     string
 	SelfSigned bool
+	Names      []string // names it is valid for; never reported
 }
 
 // Prober is what collectors use; Local is the real one.
@@ -134,6 +135,7 @@ func (l *Local) Cert(ctx context.Context, addr, host string) (Cert, error) {
 		NotAfter:   c.NotAfter.UTC(),
 		Issuer:     issuer,
 		SelfSigned: bytes.Equal(c.RawIssuer, c.RawSubject),
+		Names:      c.DNSNames,
 	}, nil
 }
 
@@ -191,7 +193,7 @@ type Response struct {
 // keptHeaders are the response headers Get returns.
 var keptHeaders = []string{
 	"Server", "X-Powered-By", "Strict-Transport-Security", "X-Content-Type-Options",
-	"X-Frame-Options", "Content-Security-Policy", "Content-Type",
+	"X-Frame-Options", "Content-Security-Policy", "Content-Type", "Location",
 }
 
 // Get asks for path on the site and keeps the start of the answer. Redirects

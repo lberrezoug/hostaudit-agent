@@ -41,6 +41,29 @@ func long(s runner.Spec) runner.Spec {
 	return s
 }
 
+const domain = `[a-z0-9][a-z0-9.-]{1,252}`
+
+var (
+	siteArg = regexp.MustCompile(`^` + domain + `$`)
+	// A site, then a file of this run.
+	siteFile = regexp.MustCompile(`^(` + domain + `|/[A-Za-z0-9/._-]{1,300})$`)
+	// A site, then a text Plesk itself gave: the name of a certificate, or a list of headers.
+	siteText = regexp.MustCompile(`^[^\x00-\x1f\x7f]+(\n[^\x00-\x1f\x7f]+)*$`)
+	// The number of a WordPress, the name of an extension, a version.
+	wpArg = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,100}$`)
+)
+
+func slow(s runner.Spec) runner.Spec {
+	s.Timeout = 10 * time.Minute
+	return s
+}
+
+// wp runs WP-CLI through WP Toolkit, which starts it with the account of the
+// site. The code of the plugins and themes is not loaded.
+func wp(id string, args ...string) runner.Spec {
+	return slow(arg(wpArg, cmd(id, plesk, append([]string{"ext", "wp-toolkit", "--wp-cli", "-instance-id", "{}", "--"}, append(args, "--skip-plugins", "--skip-themes")...)...)))
+}
+
 // ResumeUnit goes on with the audit after the restart of the server, once.
 const ResumeUnit = "hostaudit-resume.service"
 
@@ -99,6 +122,15 @@ func Commands() []runner.Spec {
 		cmd("server-pref", plesk, "bin", "server_pref", "--show"),
 		cmd("doveconf-mechanisms", "/usr/bin/doveconf", "auth_mechanisms"),
 		cmd("doveconf", "/usr/bin/doveconf", "-n"),
+		cmd("site-list", plesk, "bin", "site", "--list"),
+		arg(siteArg, cmd("site-info", plesk, "bin", "site", "--info", "{}")),
+		arg(siteArg, cmd("php-show", plesk, "bin", "site", "--show-php-settings", "{}")),
+		arg(siteArg, cmd("headers-show", plesk, "bin", "subscription", "--show-web-server-settings", "{}")),
+		cmd("perf-info", plesk, "ext", "performance-booster", "info"),
+		cmd("wp-list", plesk, "ext", "wp-toolkit", "--list", "-format", "json"),
+		wp("wp-version", "core", "version"),
+		wp("wp-plugins", "plugin", "list", "--format=json", "--fields=name,version,update_version,update_package"),
+		wp("wp-themes", "theme", "list", "--format=json", "--fields=name,version,update_version,update_package"),
 		cmd("logrotate-test", "/usr/local/psa/logrotate/sbin/logrotate", "-d", "/usr/local/psa/etc/logrotate.conf"),
 
 		// Change something.
@@ -151,6 +183,28 @@ func Commands() []runner.Spec {
 		cmd("cleartext-off", plesk, "bin", "mailserver", "--allow-plaintext-auth", "false"),
 		cmd("cleartext-on", plesk, "bin", "mailserver", "--allow-plaintext-auth", "true"),
 		arg(mechanisms, cmd("mechanisms-set", plesk, "bin", "mailserver", "--set-auth-mechanisms", "{}")),
+		slow(arg(siteArg, cmd("cert-issue", plesk, "ext", "sslit", "--certificate", "-issue", "-domain", "{}", "-secure-domain"))),
+		slow(arg(siteArg, cmd("cert-issue-www", plesk, "ext", "sslit", "--certificate", "-issue", "-domain", "{}", "-secure-domain", "-secure-www"))),
+		arg(siteText, cmd("cert-set", plesk, "bin", "site", "--update", "{}", "-certificate-name", "{}")),
+		arg(siteArg, cmd("redirect-on", plesk, "bin", "site", "--update", "{}", "-ssl-redirect", "true")),
+		arg(siteArg, cmd("redirect-off", plesk, "bin", "site", "--update", "{}", "-ssl-redirect", "false")),
+		arg(siteFile, cmd("php-set", plesk, "bin", "site", "--update-php-settings", "{}", "-additional-settings", "{}")),
+		arg(siteArg, cmd("perf-on", plesk, "ext", "performance-booster", "apply", "--php", "{}")),
+		arg(siteArg, cmd("perf-off", plesk, "ext", "performance-booster", "revert", "--php", "{}")),
+		arg(siteArg, cmd("header-nosniff", plesk, "bin", "subscription", "--update-web-server-settings", "{}", "-add-web-server-header", "X-Content-Type-Options: nosniff")),
+		arg(siteArg, cmd("header-frame", plesk, "bin", "subscription", "--update-web-server-settings", "{}", "-add-web-server-header", "X-Frame-Options: SAMEORIGIN")),
+		arg(siteArg, cmd("header-hsts", plesk, "bin", "subscription", "--update-web-server-settings", "{}", "-add-web-server-header", "Strict-Transport-Security: max-age=86400")),
+		arg(siteText, cmd("headers-set", plesk, "bin", "subscription", "--update-web-server-settings", "{}", "-web-server-headers", "{}")),
+		arg(siteArg, cmd("headers-none", plesk, "bin", "subscription", "--update-web-server-settings", "{}", "-web-server-headers", "")),
+		slow(arg(wpArg, cmd("wp-backup", plesk, "ext", "wp-toolkit", "--backup", "-operation", "backup", "-format", "json", "-instance-id", "{}"))),
+		arg(wpArg, cmd("wp-refresh", plesk, "ext", "wp-toolkit", "--clear-cache", "-instance-id", "{}")),
+		wp("wp-core-update", "core", "update"),
+		wp("wp-core-back", "core", "update", "--version={}", "--force"),
+		wp("wp-db-update", "core", "update-db"),
+		wp("wp-plugin-update", "plugin", "update", "{}"),
+		wp("wp-plugin-back", "plugin", "install", "{}", "--version={}", "--force"),
+		wp("wp-theme-update", "theme", "update", "{}"),
+		wp("wp-theme-back", "theme", "install", "{}", "--version={}", "--force"),
 	}...)
 }
 
@@ -159,7 +213,8 @@ var undoCommands = func() map[string]bool {
 	m := map[string]bool{}
 	for _, id := range []string{"reload", "restart", "crypto-policy-set", "auditd-off", "auditd-stop", "journald-restart", "ntp-off",
 		"ip-ban-off", "ip-ban-period", "ip-ban-jails-off", "ip-ban-untrust", "autoupdates-off", "greylisting-off", "spf-off", "spf-behavior",
-		"dkim-off", "dmarc-off", "spamassassin-off", "limits-off", "limits-mailbox", "cleartext-on", "mechanisms-set"} {
+		"dkim-off", "dmarc-off", "spamassassin-off", "limits-off", "limits-mailbox", "cleartext-on", "mechanisms-set",
+		"cert-set", "redirect-off", "php-set", "perf-off", "headers-set", "headers-none", "wp-core-back", "wp-db-update", "wp-plugin-back", "wp-theme-back"} {
 		m[id] = true
 	}
 	for _, s := range databaseCommands() {

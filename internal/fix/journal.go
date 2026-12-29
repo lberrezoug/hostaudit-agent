@@ -22,6 +22,7 @@ const (
 	opAside   = "aside"   // rename a folder this agent created
 	opSysctl  = "sysctl"  // write the former value of a kernel setting
 	opRun     = "run"     // run a command of Commands
+	opSite    = "site"    // put the copy of a file of a site back, with the rights of its owner
 )
 
 // Step is one way back, recorded before the change it undoes.
@@ -46,6 +47,14 @@ type Record struct {
 	State  State   `json:"state"`
 	Reason string  `json:"reason,omitempty"`
 	Steps  []*Step `json:"steps,omitempty"`
+	// Left are the sites not corrected; never sent.
+	Left []Left `json:"left,omitempty"`
+}
+
+// Left is a site that was not corrected, and why.
+type Left struct {
+	Site   string `json:"site"`
+	Reason string `json:"reason"`
 }
 
 // Journal is the memory of one run, kept beside the copies.
@@ -156,6 +165,7 @@ func (t *Tx) OnUndo(id string, args ...string) error {
 
 // Do runs a command that changes something.
 func (t *Tx) Do(ctx context.Context, id string, args ...string) error {
+	t.sites = nil
 	_, err := t.Out(ctx, id, args...)
 	return err
 }
@@ -335,9 +345,13 @@ func onlyCommands(err error) bool {
 // revert undoes a correction, last step first. It goes on after a failure and
 // returns what could not be undone.
 func (h *Host) revert(ctx context.Context, j *Journal, r *Record) error {
+	return h.revertSteps(ctx, j, r.Steps)
+}
+
+func (h *Host) revertSteps(ctx context.Context, j *Journal, steps []*Step) error {
 	var errs []error
-	for i := len(r.Steps) - 1; i >= 0; i-- {
-		s := r.Steps[i]
+	for i := len(steps) - 1; i >= 0; i-- {
+		s := steps[i]
 		if s.Undone {
 			continue
 		}
@@ -357,6 +371,8 @@ func (h *Host) undoStep(ctx context.Context, j *Journal, s *Step) error {
 	switch s.Op {
 	case opRestore:
 		return restore(j.dir, s)
+	case opSite:
+		return h.restoreSite(ctx, j.dir, s)
 	case opRemove:
 		cur, _, err := readRegular(s.Path)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -383,6 +399,7 @@ func (h *Host) undoStep(ctx context.Context, j *Journal, s *Step) error {
 		}
 		return h.setSysctl(s.Path, s.Value)
 	case opRun:
+		h.sites = nil
 		if !undoCommands[s.ID] {
 			return fmt.Errorf("%q is not a way back", s.ID)
 		}

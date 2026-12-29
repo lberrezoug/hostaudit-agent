@@ -13,12 +13,14 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
+	"agent/internal/probe"
 	"agent/internal/runner"
 )
 
@@ -39,13 +41,26 @@ type Host struct {
 	// Free gives the free bytes of the disk that holds a path.
 	Free func(path string) (uint64, bool)
 
-	updated bool // the lists of packages were refreshed in this run
+	// Web and Plain open the sites of this server, with and without TLS.
+	Web, Plain probe.Prober
+	// Resolve gives the addresses of a name, Own those of this server.
+	Resolve func(ctx context.Context, name string) ([]netip.Addr, error)
+	Own     func() []netip.Addr
+	// AsAccount reads or writes a file of a site with the rights of its owner.
+	AsAccount func(ctx context.Context, uid, gid int, op, path string, in []byte) (out []byte, code int, err error)
+
+	sites   []site // the sites of Plesk, until something changes
+	updated bool   // the lists of packages were refreshed in this run
 }
 
 // NewHost is the real server. The commands allowed are those of Commands.
 func NewHost(adminIP string) *Host {
 	var d net.Dialer
 	return &Host{Root: "/", Run: runner.New(Commands()), Now: time.Now, Sleep: time.Sleep, AdminIP: adminIP, Free: freeBytes,
+		Web: probe.NewLocal(), Plain: probe.PlainHTTP(probe.NewLocal()), Own: ownAddresses, AsAccount: asAccount,
+		Resolve: func(ctx context.Context, n string) ([]netip.Addr, error) {
+			return net.DefaultResolver.LookupNetIP(ctx, "ip", n)
+		},
 		Dial: func(ctx context.Context, a string) (net.Conn, error) { return d.DialContext(ctx, "tcp", a) }}
 }
 

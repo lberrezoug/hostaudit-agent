@@ -21,6 +21,7 @@ const (
 	Done     State = "done"     // changed and checked
 	Reverted State = "reverted" // the check failed, the former state is back
 	Failed   State = "failed"   // the check failed and the former state could not be put back
+	Partial  State = "partial"  // some sites corrected, others left as they were
 	Pending  State = "pending"  // the restart of the server, coming
 )
 
@@ -39,6 +40,8 @@ type Plan struct {
 	Reason string
 	// N is the number shown in the text of the correction (settings, packages).
 	N int
+	// Detail names the sites, for the screen only.
+	Detail string
 }
 
 func ready(n int) Plan           { return Plan{State: Ready, N: n} }
@@ -88,7 +91,7 @@ const Reboot = "system.reboot"
 // Actions is the closed list of corrections, in the order they are made.
 func Actions() []Action {
 	var out []Action
-	for _, group := range [][]Action{sshActions(), systemActions(), webActions(), mailActions(), databaseActions(), updateActions()} {
+	for _, group := range [][]Action{sshActions(), systemActions(), webActions(), mailActions(), siteActions(), databaseActions(), wordpressUpdates(), updateActions()} {
 		out = append(out, group...)
 	}
 	return out
@@ -167,6 +170,9 @@ func Run(ctx context.Context, h *Host, j *Journal, items []Item, stop func() boo
 			n++
 			res = one(ctx, h, j, it.Action, it.Plan)
 			fmt.Fprintln(screen, tx.line(n, it.ID, res))
+			for _, l := range j.record(it.ID).Left {
+				fmt.Fprintf(screen, "        %s : %s\n", printable(l.Site, 80), tx.Reason(l.Reason))
+			}
 		}
 		done[it.ID] = res
 		results = append(results, res)
@@ -186,10 +192,14 @@ func one(ctx context.Context, h *Host, j *Journal, a Action, plan Plan) Result {
 	if err == nil {
 		err = check(ctx, h, a)
 	}
-	if err == nil && h.newFailure(ctx, before) {
-		err = reasonError("service_failed")
+	var sites siteError
+	perSite := errors.As(err, &sites)
+	if (err == nil || perSite && sites.state == Partial) && h.newFailure(ctx, before) {
+		err, perSite = reasonError("service_failed"), false
 	}
 	switch {
+	case perSite: // the sites that failed were put back one by one
+		rec.State, rec.Reason = sites.state, sites.reason
 	case err == nil:
 		rec.State = Done
 	case errors.Is(err, errNothing):
@@ -290,7 +300,7 @@ func (j *Journal) Undoable(ids []string) []*Record {
 	var out []*Record
 	for i := len(j.Records) - 1; i >= 0; i-- {
 		r := j.Records[i]
-		if len(r.Steps) == 0 || r.State == Reverted || r.State == Already || len(want) > 0 && !want[r.ID] {
+		if len(r.Steps) == 0 || r.State == Reverted || r.State == Already || r.State == Blocked || len(want) > 0 && !want[r.ID] {
 			continue
 		}
 		out = append(out, r)
