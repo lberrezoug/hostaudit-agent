@@ -384,6 +384,34 @@ func TestASiteNotLookedAtIsNeverSaidInPlace(t *testing.T) {
 	}
 }
 
+// stuckOn answers for every site but one, which never does.
+type stuckOn struct {
+	probe.Prober
+	domain string
+}
+
+func (s stuckOn) Get(ctx context.Context, addr, host, path string) (probe.Response, error) {
+	if host == s.domain {
+		<-ctx.Done()
+		return probe.Response{}, ctx.Err()
+	}
+	return s.Prober.Get(ctx, addr, host, path)
+}
+
+func TestASiteTooSlowIsNeverSaidInPlace(t *testing.T) {
+	p := newHosting(t, good, bad)
+	p.Web = stuckOn{p.Web, bad}
+	forget := p.remember()
+	defer forget()
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	list := []site{{domain: good}, {domain: bad}}
+	p.warm(ctx, list)
+	if list[0].late || !list[1].late {
+		t.Fatalf("late: %v %v", list[0].late, list[1].late)
+	}
+}
+
 func TestADatabaseTooLargeForTheDiskIsLeft(t *testing.T) {
 	p, _ := newUpdates(t)
 	p.on["wp-db-size"] = says("30000000000\n", 0)

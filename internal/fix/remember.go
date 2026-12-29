@@ -79,7 +79,8 @@ func (h *Host) remember() (forget func()) {
 }
 
 // warm opens the home pages of the sites together, when they are remembered. The
-// sites whose turn did not come are marked: nothing may be said of them.
+// sites whose turn did not come, or that took too long, are marked: nothing may
+// be said of them.
 func (h *Host) warm(ctx context.Context, list []site) {
 	if _, ok := h.Web.(*memory); !ok {
 		return
@@ -95,7 +96,7 @@ func (h *Host) warm(ctx context.Context, list []site) {
 			defer func() { <-room }()
 			ctx, cancel := context.WithTimeout(ctx, oneSite)
 			defer cancel()
-			defer func() { list[i].late = until.Err() != nil }()
+			defer func() { list[i].late = until.Err() != nil || ctx.Err() != nil }()
 			_, _ = h.Web.Cert(ctx, s.addr, s.domain)
 			_, _ = h.Web.Get(ctx, s.addr, s.domain, "/")
 			_, _ = h.Plain.Get(ctx, s.addr, s.domain, "/")
