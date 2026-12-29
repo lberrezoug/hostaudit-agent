@@ -329,7 +329,7 @@ func (s *fixSession) summary(screen io.Writer, results []fix.Result) {
 	fmt.Fprintf(screen, s.tx.Say("\n%d faite(s), %d annulée(s), %d en échec, %d déjà en place, %d à la main.\n", "\n%d done, %d undone, %d failed, %d already in place, %d by hand.\n"),
 		n[fix.Done], n[fix.Reverted], n[fix.Failed], n[fix.Already], n[fix.Blocked])
 	if len(s.j.Undoable(nil)) > 0 {
-		fmt.Fprintf(screen, "%s\n  %s undo\n", s.tx.Say("Pour tout remettre comme avant, sauf les mises à jour :", "To put everything back, except the updates:"), filepath.Join(s.Dir, keptName))
+		fmt.Fprintf(screen, "%s\n  %s undo\n", s.tx.Say("Pour tout remettre comme avant, sauf les mises à jour du système :", "To put everything back, except the system updates:"), filepath.Join(s.Dir, keptName))
 	}
 }
 
@@ -596,7 +596,7 @@ func undoCommand(ids []string, stderr io.Writer, env fixEnv) int {
 	for _, r := range list {
 		fmt.Fprintf(tty, "   -  %s   [%s]\n", tx.Short(r.ID), r.ID)
 	}
-	fmt.Fprint(tty, tx.Say("Les mises à jour ne sont pas annulées.\nTapez « oui » pour continuer, ou Entrée pour arrêter : ", "Updates are not undone.\nType \"yes\" to go on, or Enter to stop: "))
+	fmt.Fprint(tty, tx.Say("Les mises à jour du système ne sont pas annulées.\nTapez « oui » pour continuer, ou Entrée pour arrêter : ", "System updates are not undone.\nType \"yes\" to go on, or Enter to stop: "))
 	if !readYes(tty) {
 		fmt.Fprintln(tty, tx.Say("Rien n'a changé.", "Nothing was changed."))
 		return 0

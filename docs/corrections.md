@@ -64,7 +64,7 @@ Copies and a journal are in `/root/hostaudit-<request>/`, readable by `root` onl
 It shows what it will put back and waits for `yes`. A file changed by someone else since is left as it is, and
 said so.
 
-**Updates are not undone.** Take a snapshot of the server at the hosting company before installing them.
+**System updates are not undone.** Take a snapshot of the server at the hosting company before installing them.
 A package added by a correction (auditd) is stopped, not removed.
 
 Delete the folder when the copies are no longer needed.
