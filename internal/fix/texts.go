@@ -125,6 +125,8 @@ var reasons = map[string][2]string{
 	"site_error":            {"la page d'accueil du site répond par une erreur", "the home page of the site answers with an error"},
 	"site_silent":           {"le site ne répondait pas avant", "the site did not answer before"},
 	"site_worse":            {"le site répondait moins bien après le changement", "the site answered worse after the change"},
+	"site_large":            {"site trop gros pour une sauvegarde automatique", "site too large for an automatic backup"},
+	"too_long":              {"pas assez de temps pour tous les sites : à relancer", "not enough time for every site: to be started again"},
 	"site_unknown":          {"adresse du site introuvable", "address of the site not found"},
 	"site_file_unsafe":      {"fichier du site d'un autre propriétaire, ou illisible", "file of the site of another owner, or not readable"},
 	"site_file_unclear":     {"réglage écrit d'une façon inhabituelle", "setting written in an unusual way"},

@@ -149,6 +149,8 @@ type Tx struct {
 	*Host
 	j   *Journal
 	rec *Record
+	// stop answers true once the administrator asked to stop.
+	stop func() bool
 }
 
 // note records a way back, on the disk, before the change.

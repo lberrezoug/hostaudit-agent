@@ -92,6 +92,8 @@ func (f siteFix) look(ctx context.Context, h *Host) Plan {
 
 // apply corrects each site apart: one that answers worse is put back, the others stay corrected.
 func (f siteFix) apply(ctx context.Context, t *Tx) error {
+	t.sites = nil // the administrator may have changed something before answering
+	started := t.Now()
 	list, why := f.find(ctx, t.Host)
 	if why != "" {
 		return reasonError(why)
@@ -100,11 +102,19 @@ func (f siteFix) apply(ctx context.Context, t *Tx) error {
 		return errNothing
 	}
 	t.rec.Left = nil
-	done, tried, stuck := 0, false, ""
+	done, tried, stuck, failed := 0, false, "", ""
 	leave := func(s site, reason string) { t.rec.Left = append(t.rec.Left, Left{s.name(), reason}) }
 	for _, s := range list {
 		if s.left != "" {
 			leave(s, s.left)
+			continue
+		}
+		if t.stop() {
+			leave(s, "stopped")
+			continue
+		}
+		if t.Now().Sub(started) > allSites {
+			leave(s, "too_long") // the sites already done keep their correction
 			continue
 		}
 		before := t.visit(ctx, s)
@@ -133,10 +143,17 @@ func (f siteFix) apply(ctx context.Context, t *Tx) error {
 		if back != nil {
 			t.j.log("%s: %s: way back: %v", f.id, s.name(), back)
 		}
-		if back != nil && !onlyCommands(back) || t.stillWorse(ctx, s, before) {
+		// A command refused both ways changed nothing, unless the correction is seen in place.
+		if back != nil && (!onlyCommands(back) || f.good(ctx, t.Host, s)) || t.stillWorse(ctx, s, before) {
 			stuck = reason
 		}
+		if failed == "" {
+			failed = reason
+		}
 		leave(s, reason)
+	}
+	if failed == "" && len(t.rec.Left) > 0 {
+		failed = t.rec.Left[0].Reason
 	}
 	switch {
 	case stuck != "":
@@ -144,14 +161,17 @@ func (f siteFix) apply(ctx context.Context, t *Tx) error {
 	case len(t.rec.Left) == 0:
 		return nil
 	case done > 0:
-		return siteError{Partial, t.rec.Left[0].Reason}
+		return siteError{Partial, failed}
 	case !tried:
-		return siteError{Blocked, t.rec.Left[0].Reason}
+		return siteError{Blocked, failed}
 	}
-	return siteError{Reverted, t.rec.Left[0].Reason}
+	return siteError{Reverted, failed}
 }
 
 const tries = 5
+
+// allSites is the time after which no other site is started for a correction.
+const allSites = time.Hour
 
 // settle waits for the services to have read the change again.
 func (f siteFix) settle(ctx context.Context, h *Host, s site, before map[string]answer) error {
@@ -276,6 +296,7 @@ func (h *Host) hosted(ctx context.Context) ([]site, string) {
 			list = append(list, site{domain: d, addr: i.IP, info: i})
 		}
 	}
+	h.warm(ctx, list)
 	h.sites = list
 	return slices.Clone(list), ""
 }
@@ -591,8 +612,14 @@ func findDebug(ctx context.Context, h *Host) ([]site, string) {
 	for i := range list {
 		if _, known := collectors.LaravelDebug(h.files(), list[i].dir); !known {
 			list[i].left = "site_file_unsafe"
-		} else if _, _, err := h.owned(list[i].dir, list[i].dir+"/.env"); err != nil && list[i].left == "" {
-			list[i].left = reasonOf(err)
+		}
+		for _, name := range []string{"/.env", "/bootstrap/cache/config.php"} {
+			if _, err := os.Lstat(h.abs(list[i].dir + name)); err != nil || list[i].left != "" {
+				continue
+			}
+			if _, _, err := h.owned(list[i].dir, list[i].dir+name); err != nil {
+				list[i].left = reasonOf(err)
+			}
 		}
 	}
 	return list, ""
@@ -646,16 +673,27 @@ func (h *Host) apps(ctx context.Context, kind string, bad func(dir string) bool)
 }
 
 func changeDebug(ctx context.Context, t *Tx, s site) error {
-	err := t.SiteChange(ctx, s.dir, s.dir+"/.env", 0, func(old []byte) ([]byte, error) {
+	// The settings kept by "artisan config:cache" are the only ones read when they
+	// are there: corrected in place, since .env may not hold all of them.
+	cached := s.dir + "/bootstrap/cache/config.php"
+	if _, err := os.Lstat(t.abs(cached)); err == nil {
+		err := t.SiteChange(ctx, s.dir, cached, 0, func(old []byte) ([]byte, error) {
+			next, ok := collectors.LaravelCacheDebugOff(old)
+			if !ok {
+				return nil, reasonError("site_file_unclear")
+			}
+			return next, nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if _, err := os.Lstat(t.abs(s.dir + "/.env")); err != nil {
+		return nil
+	}
+	return t.SiteChange(ctx, s.dir, s.dir+"/.env", 0, func(old []byte) ([]byte, error) {
 		return debugLine.ReplaceAll(old, []byte("${1}false")), nil
 	})
-	// The settings kept by "artisan config:cache" would still say the former
-	// value; without this file, as after "config:clear", Laravel reads .env.
-	cached := s.dir + "/bootstrap/cache/config.php"
-	if err != nil || !t.Exists(cached) {
-		return err
-	}
-	return t.SiteChange(ctx, s.dir, cached, 0, func([]byte) ([]byte, error) { return nil, nil })
 }
 
 func decode(out string, v any) bool {

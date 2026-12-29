@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -259,8 +260,10 @@ func laravel(p *hosting, env string) {
 	p.put("var/www/vhosts/"+good+"/httpdocs/artisan", "")
 	p.put("var/www/vhosts/"+good+"/httpdocs/composer.json", `{"require":{"laravel/framework":"^13"}}`)
 	p.put("var/www/vhosts/"+good+"/httpdocs/.env", env)
-	p.put("var/www/vhosts/"+good+"/httpdocs/bootstrap/cache/config.php", "cached")
+	p.put("var/www/vhosts/"+good+"/httpdocs/bootstrap/cache/config.php", cachedOn)
 }
+
+const cachedOn = "<?php return array (\n  'app' => \n  array (\n    'name' => 'x',\n    'debug' => true,\n  ),\n  'other' => \n  array (\n    'debug' => true,\n  ),\n);"
 
 func TestLaravelDebugOffAndBack(t *testing.T) {
 	p := newHosting(t, good)
@@ -272,10 +275,10 @@ func TestLaravelDebugOffAndBack(t *testing.T) {
 	}
 	got, j := p.correct("apps.laravel_debug")
 	p.want(got["apps.laravel_debug"], Done, "")
-	if f := p.file(name); f != "APP_KEY=secret\nAPP_DEBUG=false # why\nDB=1\n" || p.file(cached) != "absent" {
+	if f := p.file(name); f != "APP_KEY=secret\nAPP_DEBUG=false # why\nDB=1\n" || p.file(cached) != strings.Replace(cachedOn, "true", "false", 1) {
 		t.Fatalf("%q", f)
 	}
-	if n := p.undo(j); n != 0 || p.file(name) != env || p.file(cached) != "cached" {
+	if n := p.undo(j); n != 0 || p.file(name) != env || p.file(cached) != cachedOn {
 		t.Fatalf("not put back: %d %q", n, p.file(name))
 	}
 	if info, err := os.Stat(filepath.Join(p.root, name)); err != nil || info.Mode().Perm() != 0o640 {
@@ -303,6 +306,78 @@ func TestALaravelThatCannotBeReadIsLeft(t *testing.T) {
 	}
 	got, _ := p.correct("apps.laravel_debug")
 	p.want(got["apps.laravel_debug"], Blocked, "site_file_unsafe")
+}
+
+func TestALinkOutOfTheApplicationIsLeft(t *testing.T) {
+	p := newHosting(t, good)
+	laravel(p, "APP_DEBUG=true\n")
+	p.put("etc/important.conf", cachedOn) // same owner here, as with a site kept by root
+	name := filepath.Join(p.root, "var/www/vhosts", good, "httpdocs/bootstrap/cache/config.php")
+	if err := errors.Join(os.Remove(name), os.Symlink(filepath.Join(p.root, "etc/important.conf"), name)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := p.correct("apps.laravel_debug")
+	p.want(got["apps.laravel_debug"], Blocked, "site_file_unsafe")
+	if p.file("etc/important.conf") != cachedOn {
+		t.Fatal("a file out of the site was changed")
+	}
+}
+
+func TestAWayBackThatIsRefusedIsAFailure(t *testing.T) {
+	p := newHosting(t, good)
+	p.broken[good] = true
+	back := p.on["redirect-off"]
+	p.on["redirect-off"] = says("no", 1)
+	got, j := p.correct("sites.https_redirect")
+	p.want(got["sites.https_redirect"], Failed, "site_worse")
+	p.on["redirect-off"] = back
+	if n := p.undo(j); n != 0 || p.redirect[good] {
+		t.Fatal("it can no longer be undone")
+	}
+}
+
+func TestCtrlCStopsBeforeTheNextSite(t *testing.T) {
+	p := newHosting(t, bad, good)
+	j := p.journal()
+	items, _ := Select(context.Background(), p.Host, []string{"sites.https_redirect"})
+	stop := func() bool { return p.redirect[bad] }
+	res := Run(context.Background(), p.Host, j, items, stop, &bytes.Buffer{}, TextsFor("fr"))
+	p.want(res[0], Partial, "stopped")
+	if !p.redirect[bad] || p.redirect[good] {
+		t.Fatal(p.redirect)
+	}
+}
+
+func TestPagesAreOpenedOnceWhileReading(t *testing.T) {
+	p := newHosting(t, good, bad)
+	var mu sync.Mutex
+	n := map[string]int{}
+	inner := p.Web.(web)
+	ask := inner.page
+	inner.page = func(d, path string) (probe.Response, error) {
+		mu.Lock()
+		n[d+path]++
+		mu.Unlock()
+		return ask(d, path)
+	}
+	p.Web = inner
+	Select(context.Background(), p.Host, []string{"sites.https_redirect", "php.expose", "web.security_headers"})
+	if n[good+"/"] != 1 || n[bad+"/"] != 1 {
+		t.Fatal(n)
+	}
+	if _, ok := p.Web.(*memory); ok {
+		t.Fatal("still remembered while changing")
+	}
+}
+
+func TestASiteTooLargeForTheDiskIsLeft(t *testing.T) {
+	p, v := newUpdates(t)
+	p.Free = func(string) (uint64, bool) { return backupRoom - 1, true }
+	got, _ := p.correct("wordpress.outdated")
+	p.want(got["wordpress.outdated"], Reverted, "disk_low")
+	if v["core"] != "7.1" {
+		t.Fatal(v)
+	}
 }
 
 func TestALinkOfASiteIsNeverFollowed(t *testing.T) {
@@ -351,7 +426,7 @@ func TestWordPressSettings(t *testing.T) {
 	for id, c := range map[string][2]string{
 		"wordpress.debug":        {"<?php\n// define('WP_DEBUG', false);\ndefine( 'WP_DEBUG', true );\n" + wpEnd, "<?php\n// define('WP_DEBUG', false);\ndefine( 'WP_DEBUG', false );\n" + wpEnd},
 		"wordpress.file_edit":    {"<?php\n" + wpEnd, "<?php\n/* That's all */\ndefine( 'DISALLOW_FILE_EDIT', true );\nrequire_once ABSPATH . 'wp-settings.php';\n"},
-		"wordpress.auto_updates": {"<?php\ndefine('WP_AUTO_UPDATE_CORE', false);\n" + wpEnd, "<?php\ndefine('WP_AUTO_UPDATE_CORE', 'minor');\n" + wpEnd},
+		"wordpress.auto_updates": {"<?php\ndefine('AUTOMATIC_UPDATER_DISABLED', false);\ndefine('WP_AUTO_UPDATE_CORE', false);\n" + wpEnd, "<?php\ndefine('AUTOMATIC_UPDATER_DISABLED', false);\ndefine('WP_AUTO_UPDATE_CORE', 'minor');\n" + wpEnd},
 	} {
 		t.Run(id, func(t *testing.T) {
 			p, name := newPlainWP(t, c[0])
@@ -420,6 +495,7 @@ func TestWordPressConfigRightsAndLog(t *testing.T) {
 
 func newUpdates(t *testing.T) (*hosting, map[string]string) {
 	p := newHosting(t, good)
+	p.put("var/www/vhosts/"+good+"/httpdocs/index.php", "<?php")
 	v := map[string]string{"core": "7.1", "forms": "5.3", "builder": "3.5"}
 	latest := map[string]string{"core": "7.2", "forms": "6.2", "builder": "4.4"}
 	p.on["wp-list"] = func([]string) (string, int) {

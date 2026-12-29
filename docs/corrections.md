@@ -50,7 +50,8 @@ the others keep the correction, which is then reported as done in part.
 - **HSTS** starts with one day, as browsers remember it. It is never added with a certificate they refuse.
 - **WordPress updates** start with a backup by WP Toolkit. Every plugin and theme that has an update on WordPress.org gets
   it; paid ones are left. Going back installs the former versions again and touches no content.
-- **Laravel**: the file kept by `artisan config:cache` is removed, so that `.env` is read. Run the command again when it suits.
+- **Laravel**: the debug mode is turned off in `.env` and in the file kept by `artisan config:cache`.
+- `Ctrl-C` stops before the next site. After one hour on a correction, the sites left are reported.
 
 ## Going back
 
@@ -67,4 +68,4 @@ said so.
 **System updates are not undone.** Take a snapshot of the server at the hosting company before installing them.
 A package added by a correction (auditd) is stopped, not removed.
 
-Delete the folder when the copies are no longer needed.
+Delete the folder when the copies are no longer needed: a copy of `.env` or `wp-config.php` holds passwords.

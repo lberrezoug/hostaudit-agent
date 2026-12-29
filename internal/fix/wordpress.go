@@ -1,25 +1,26 @@
 package fix
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"io/fs"
 	"regexp"
 	"strconv"
 	"strings"
 
 	"agent/internal/collectors"
 	"agent/internal/probe"
+	"agent/internal/safefs"
 )
 
 // Settings of wp-config.php, on a server without a panel.
 
 func wordpressSettings() []Action {
-	is := func(key string, bad bool) func(h *Host, s site) bool {
-		return func(h *Host, s site) bool { return h.wpSetting(s.dir, key) == bad }
+	is := func(key string, bad bool) func(ctx context.Context, h *Host, s site) bool {
+		return func(_ context.Context, h *Host, s site) bool { return h.wpSetting(s.dir, key) == bad }
 	}
 	return []Action{
-		wpFile("wordpress.debug", func(h *Host, s site) bool { return h.wpErrorsShown(s) || h.wpLogServed(s) }, changeWPDebug),
+		wpFile("wordpress.debug", func(ctx context.Context, h *Host, s site) bool { return h.wpErrorsShown(s) || h.wpLogServed(ctx, s) }, changeWPDebug),
 		wpFile("wordpress.file_edit", is("file_edit", true), func(ctx context.Context, t *Tx, s site) error {
 			return t.wpConstants(ctx, s, true, [2]string{"DISALLOW_FILE_EDIT", "true"})
 		}),
@@ -37,7 +38,7 @@ func wordpressSettings() []Action {
 	}
 }
 
-func wpFile(id string, bad func(h *Host, s site) bool, change func(context.Context, *Tx, site) error) Action {
+func wpFile(id string, bad func(ctx context.Context, h *Host, s site) bool, change func(context.Context, *Tx, site) error) Action {
 	return siteFix{id: id, change: change,
 		find: func(ctx context.Context, h *Host) ([]site, string) {
 			if h.Plesk() {
@@ -45,7 +46,7 @@ func wpFile(id string, bad func(h *Host, s site) bool, change func(context.Conte
 			}
 			var list []site
 			for _, s := range h.apps(ctx, "wordpress", func(string) bool { return true }) {
-				if !bad(h, s) {
+				if !bad(ctx, h, s) {
 					continue
 				}
 				if name := collectors.WordPressConfig(h.files(), s.dir); name == "" {
@@ -57,7 +58,7 @@ func wpFile(id string, bad func(h *Host, s site) bool, change func(context.Conte
 			}
 			return list, ""
 		},
-		good: func(_ context.Context, h *Host, s site) bool { return !bad(h, s) },
+		good: func(ctx context.Context, h *Host, s site) bool { return !bad(ctx, h, s) },
 	}.action()
 }
 
@@ -76,12 +77,12 @@ var (
 )
 
 // wpLogServed tells whether anyone can read the errors kept by this WordPress.
-func (h *Host) wpLogServed(s site) bool {
+func (h *Host) wpLogServed(ctx context.Context, s site) bool {
 	if s.left != "" || !h.Exists(s.dir+"/"+wpLogPath) {
 		return false
 	}
 	for _, p := range []probe.Prober{h.Web, h.Plain} {
-		if r, err := p.Get(context.Background(), s.addr, s.domain, s.paths[0]+wpLogPath); err == nil && r.Code == 200 && wpLogLine.Match(r.Body) {
+		if r, err := p.Get(ctx, s.addr, s.domain, s.paths[0]+wpLogPath); err == nil && r.Code == 200 && wpLogLine.Match(r.Body) {
 			return true
 		}
 	}
@@ -89,7 +90,7 @@ func (h *Host) wpLogServed(s site) bool {
 }
 
 func changeWPDebug(ctx context.Context, t *Tx, s site) error {
-	served := t.wpLogServed(s)
+	served := t.wpLogServed(ctx, s)
 	if t.wpErrorsShown(s) || served && t.wpSetting(s.dir, "debug") != false {
 		if err := t.wpConstants(ctx, s, true, [2]string{"WP_DEBUG", "false"}); err != nil {
 			return err
@@ -98,14 +99,15 @@ func changeWPDebug(ctx context.Context, t *Tx, s site) error {
 	if !served {
 		return nil
 	}
-	return t.SiteChange(ctx, s.dir, s.dir+"/"+wpLogPath, 0, func([]byte) ([]byte, error) { return nil, nil })
+	return t.SiteChange(ctx, s.dir, s.dir+"/"+wpLogPath, 0, func([]byte) ([]byte, error) { return nil, errRemove })
 }
 
 // wpConstants writes constants of wp-config.php; add is false to change only those already there.
 func (t *Tx) wpConstants(ctx context.Context, s site, add bool, set ...[2]string) error {
 	return t.SiteChange(ctx, s.dir, collectors.WordPressConfig(t.files(), s.dir), 0, func(code []byte) ([]byte, error) {
 		for _, c := range set {
-			if !add && !bytes.Contains(collectors.PHPCode(code), []byte(c[0])) {
+			// Only what turns the updates off: a site that takes them all keeps its choice.
+			if v, set := collectors.WordPressConstant(code, c[0]); !add && (!set || (v == "false") != (c[0] == "WP_AUTO_UPDATE_CORE")) {
 				continue
 			}
 			next, ok := collectors.SetWordPressConstant(code, c[0], c[1])
@@ -197,10 +199,25 @@ func findWordPress(want func(context.Context, *Host, wpInstance, *site) bool) fu
 	}
 }
 
-const backupRoom = 2 << 30
+const (
+	backupRoom = 2 << 30  // left free whatever the size of the site
+	backupMax  = 20 << 30 // a larger site takes too long
+	backupList = 500_000  // files looked at
+)
 
+// saveSite makes the backup of a site, when the disk can hold it: its owner chooses its size.
 func (t *Tx) saveSite(ctx context.Context, s site) error {
-	if free, ok := t.Free(t.abs("/var/www/vhosts")); ok && free < backupRoom {
+	var size uint64
+	w, err := safefs.Walk(ctx, t.files(), s.dir, backupList, func(_ string, e fs.DirEntry) error {
+		if info, err := e.Info(); err == nil && info.Mode().IsRegular() {
+			size += uint64(max(info.Size(), 0)) // #nosec G115 -- not negative
+		}
+		return nil
+	})
+	if err != nil || w.Unreadable > 0 || size > backupMax {
+		return reasonError("site_large")
+	}
+	if free, ok := t.Free(t.abs("/var/www/vhosts")); !ok || free < backupRoom+2*size {
 		return reasonError("disk_low")
 	}
 	if t.Do(ctx, "wp-backup", s.id) != nil {

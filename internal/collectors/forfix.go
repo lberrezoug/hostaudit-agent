@@ -134,3 +134,30 @@ func LaravelDebug(fsys fs.FS, dir string) (on, known bool) {
 	}
 	return on, known
 }
+
+// ReleasesFolder is the folder that holds an application and the files its releases share.
+func ReleasesFolder(fsys fs.FS, dir string) string { return deployRoot(fsys, dir) }
+
+// LaravelCacheDebugOff turns the debug mode off in the settings kept by "artisan config:cache".
+func LaravelCacheDebugOff(b []byte) ([]byte, bool) {
+	app := cachedApp.FindSubmatchIndex(b)
+	if app == nil {
+		return nil, false
+	}
+	at := cachedDebug.FindAllSubmatchIndex(b[app[2]:app[3]], -1)
+	if len(at) != 1 {
+		return nil, false
+	}
+	from, to := app[2]+at[0][2], app[2]+at[0][3]
+	return append(append(append([]byte{}, b[:from]...), "false"...), b[to:]...), true
+}
+
+// WordPressConstant is the first value given to a constant in wp-config.php, in lower case without quotes.
+func WordPressConstant(code []byte, name string) (value string, set bool) {
+	for _, m := range wpDefineRe.FindAllSubmatch(withoutComments(code), -1) {
+		if string(m[1]) == name {
+			return strings.ToLower(strings.Trim(strings.TrimSpace(string(m[2])), `'"`)), true
+		}
+	}
+	return "", false
+}

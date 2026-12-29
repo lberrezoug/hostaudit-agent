@@ -100,6 +100,7 @@ func Actions() []Action {
 // Select looks at the server for each correction asked for. A name the agent
 // does not know, or repeated, is returned apart: it is never guessed.
 func Select(ctx context.Context, h *Host, ids []string) (items []Item, unknown []string) {
+	defer h.remember()()
 	asked := map[string]bool{}
 	for _, id := range ids {
 		asked[id] = true
@@ -168,7 +169,7 @@ func Run(ctx context.Context, h *Host, j *Journal, items []Item, stop func() boo
 			fmt.Fprintln(screen, tx.line(n, it.ID, res))
 		default:
 			n++
-			res = one(ctx, h, j, it.Action, it.Plan)
+			res = one(ctx, h, j, it.Action, it.Plan, stop)
 			fmt.Fprintln(screen, tx.line(n, it.ID, res))
 			for _, l := range j.record(it.ID).Left {
 				fmt.Fprintf(screen, "        %s : %s\n", printable(l.Site, 80), tx.Reason(l.Reason))
@@ -181,14 +182,14 @@ func Run(ctx context.Context, h *Host, j *Journal, items []Item, stop func() boo
 }
 
 // one makes a correction: change, check, and the way back when it fails.
-func one(ctx context.Context, h *Host, j *Journal, a Action, plan Plan) Result {
+func one(ctx context.Context, h *Host, j *Journal, a Action, plan Plan, stop func() bool) Result {
 	rec := j.record(a.ID)
 	rec.State = Running
 	if err := j.save(); err != nil {
 		return Result{ID: a.ID, State: Blocked, Reason: "no_journal"}
 	}
 	before := h.failedUnits(ctx)
-	err := a.Apply(ctx, &Tx{Host: h, j: j, rec: rec})
+	err := a.Apply(ctx, &Tx{Host: h, j: j, rec: rec, stop: stop})
 	if err == nil {
 		err = check(ctx, h, a)
 	}

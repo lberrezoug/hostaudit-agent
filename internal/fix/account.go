@@ -17,6 +17,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"agent/internal/collectors"
 )
 
 // The files of a site belong to an account that anyone may have taken over: a
@@ -136,6 +138,17 @@ func (h *Host) owned(dir, path string) (real string, a attrs, err error) {
 	if real, err = filepath.EvalSymlinks(h.abs(path)); err != nil {
 		return "", a, unsafe
 	}
+	home, herr := filepath.EvalSymlinks(h.abs(dir))
+	releases, rerr := filepath.EvalSymlinks(h.abs(collectors.ReleasesFolder(h.files(), dir)))
+	rel, lerr := filepath.Rel(h.abs(dir), h.abs(path))
+	if herr != nil || rerr != nil || lerr != nil {
+		return "", a, unsafe
+	}
+	// Links lead only to the folder shared by the releases of the application.
+	straight := real == filepath.Join(home, rel)
+	if !straight && !strings.HasPrefix(real, releases+"/") {
+		return "", a, unsafe
+	}
 	info, err := os.Lstat(real)
 	folder, derr := os.Stat(h.abs(dir))
 	if err != nil || derr != nil || !info.Mode().IsRegular() {
@@ -146,7 +159,10 @@ func (h *Host) owned(dir, path string) (real string, a attrs, err error) {
 	if a.UID != owner.UID || a.UID != 0 && a.GID == 0 {
 		return "", a, unsafe
 	}
-	if a.UID == 0 { // a site kept by root: no other account may move its folders
+	if a.UID == 0 { // a site kept by root: no link at all, and no other account may change its folders
+		if !straight {
+			return "", a, unsafe
+		}
 		for d := filepath.Dir(real); ; d = filepath.Dir(d) {
 			if safeDir(d) != nil {
 				return "", a, unsafe
@@ -178,7 +194,10 @@ func (h *Host) account(ctx context.Context, a attrs, op, path string, w *siteWri
 	return out, nil
 }
 
-// SiteChange rewrites a file of a site; nil removes it. mode 0 keeps its rights.
+// errRemove is given by the change of a file of a site to remove it.
+var errRemove = errors.New("remove this file")
+
+// SiteChange rewrites a file of a site. mode 0 keeps its rights.
 func (t *Tx) SiteChange(ctx context.Context, dir, path string, mode uint32, change func(old []byte) ([]byte, error)) error {
 	real, a, err := t.owned(dir, path)
 	if err != nil {
@@ -189,10 +208,11 @@ func (t *Tx) SiteChange(ctx context.Context, dir, path string, mode uint32, chan
 		return err
 	}
 	data, err := change(old)
-	if err != nil {
+	remove := errors.Is(err, errRemove)
+	if err != nil && !remove {
 		return err
 	}
-	w := &siteWrite{Before: sum(old), Data: data, Mode: a.Mode, Remove: data == nil}
+	w := &siteWrite{Before: sum(old), Data: data, Mode: a.Mode, Remove: remove}
 	if mode != 0 {
 		w.Mode = mode
 	}
