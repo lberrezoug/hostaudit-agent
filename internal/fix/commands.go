@@ -129,6 +129,7 @@ func Commands() []runner.Spec {
 		cmd("perf-info", plesk, "ext", "performance-booster", "info"),
 		cmd("wp-list", plesk, "ext", "wp-toolkit", "--list", "-format", "json"),
 		wp("wp-version", "core", "version"),
+		wp("wp-db-size", "db", "size", "--size_format=b"),
 		wp("wp-plugins", "plugin", "list", "--format=json", "--fields=name,version,update_version,update_package"),
 		wp("wp-themes", "theme", "list", "--format=json", "--fields=name,version,update_version,update_package"),
 		cmd("logrotate-test", "/usr/local/psa/logrotate/sbin/logrotate", "-d", "/usr/local/psa/etc/logrotate.conf"),

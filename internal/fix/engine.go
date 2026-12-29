@@ -214,7 +214,7 @@ func one(ctx context.Context, h *Host, j *Journal, a Action, plan Plan, stop fun
 		} else if rerr := h.revert(ctx, j, rec); rerr != nil {
 			j.log("%s: way back: %v", a.ID, rerr)
 			// A command refused both ways: as before when the server says the same as at the start.
-			if !onlyCommands(rerr) || a.Look(ctx, h) != plan {
+			if now := a.Look(ctx, h); !onlyCommands(rerr) || now.State != plan.State || now.Reason != plan.Reason || now.N != plan.N {
 				rec.State = Failed
 			}
 		}

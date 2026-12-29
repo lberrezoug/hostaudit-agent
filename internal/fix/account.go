@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"agent/internal/collectors"
+	"agent/internal/safefs"
 )
 
 // The files of a site belong to an account that anyone may have taken over: a
@@ -137,6 +138,9 @@ func (h *Host) owned(dir, path string) (real string, a attrs, err error) {
 	unsafe := reasonError("site_file_unsafe")
 	if real, err = filepath.EvalSymlinks(h.abs(path)); err != nil {
 		return "", a, unsafe
+	}
+	if !safefs.IsRealDir(h.files(), dir) {
+		return "", a, unsafe // the folder itself was replaced by a link
 	}
 	home, herr := filepath.EvalSymlinks(h.abs(dir))
 	releases, rerr := filepath.EvalSymlinks(h.abs(collectors.ReleasesFolder(h.files(), dir)))

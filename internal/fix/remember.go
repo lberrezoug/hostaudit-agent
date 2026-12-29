@@ -12,8 +12,9 @@ import (
 // time: a site that does not answer must not hold the others.
 
 const (
-	pagesTime = 5 * time.Minute // for the pages of all the sites together
-	lookSites = 8               // opened at the same time
+	pagesTime = 5 * time.Minute  // for the pages of all the sites together
+	lookSites = 8                // opened at the same time
+	oneSite   = 15 * time.Second // for the home page of one site
 )
 
 type kept struct {
@@ -77,19 +78,24 @@ func (h *Host) remember() (forget func()) {
 	}
 }
 
-// warm opens the home pages of the sites together, when they are remembered.
+// warm opens the home pages of the sites together, when they are remembered. The
+// sites whose turn did not come are marked: nothing may be said of them.
 func (h *Host) warm(ctx context.Context, list []site) {
 	if _, ok := h.Web.(*memory); !ok {
 		return
 	}
 	var wg sync.WaitGroup
 	room := make(chan struct{}, lookSites)
-	for _, s := range list {
+	until := h.Web.(*memory).until
+	for i, s := range list {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			room <- struct{}{}
 			defer func() { <-room }()
+			ctx, cancel := context.WithTimeout(ctx, oneSite)
+			defer cancel()
+			defer func() { list[i].late = until.Err() != nil }()
 			_, _ = h.Web.Cert(ctx, s.addr, s.domain)
 			_, _ = h.Web.Get(ctx, s.addr, s.domain, "/")
 			_, _ = h.Plain.Get(ctx, s.addr, s.domain, "/")

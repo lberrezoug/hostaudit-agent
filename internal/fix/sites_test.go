@@ -370,6 +370,27 @@ func TestPagesAreOpenedOnceWhileReading(t *testing.T) {
 	}
 }
 
+func TestASiteNotLookedAtIsNeverSaidInPlace(t *testing.T) {
+	p := newHosting(t, good, bad)
+	p.certs[bad] = probe.Cert{NotAfter: time.Now().Add(-time.Hour)}
+	forget := p.remember()
+	defer forget()
+	over, cancel := context.WithCancel(context.Background())
+	cancel()
+	p.Web.(*memory).until = over
+	fix := certificateFix("sites.cert_expired", func(c probe.Cert, now time.Time) bool { return days(c, now) < 0 })
+	if plan := fix.look(context.Background(), p.Host); plan.State != Blocked || plan.Reason != "too_long" {
+		t.Fatalf("%+v", plan)
+	}
+}
+
+func TestADatabaseTooLargeForTheDiskIsLeft(t *testing.T) {
+	p, _ := newUpdates(t)
+	p.on["wp-db-size"] = says("30000000000\n", 0)
+	got, _ := p.correct("wordpress.outdated")
+	p.want(got["wordpress.outdated"], Reverted, "site_large")
+}
+
 func TestASiteTooLargeForTheDiskIsLeft(t *testing.T) {
 	p, v := newUpdates(t)
 	p.Free = func(string) (uint64, bool) { return backupRoom - 1, true }
@@ -503,6 +524,7 @@ func newUpdates(t *testing.T) (*hosting, map[string]string) {
 	}
 	p.on["wp-version"] = func([]string) (string, int) { return "PHP Notice: x\n" + v["core"] + "\n", 0 }
 	p.on["wp-backup"] = says("{}", 0)
+	p.on["wp-db-size"] = says("4096\n", 0)
 	p.on["wp-refresh"] = says("", 0)
 	p.on["wp-db-update"] = says("", 0)
 	p.on["wp-core-update"] = func([]string) (string, int) { v["core"] = latest["core"]; p.touched[good] = true; return "", 0 }

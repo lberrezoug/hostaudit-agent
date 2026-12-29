@@ -24,6 +24,7 @@ import (
 type site struct {
 	domain, addr string
 	paths        []string // pages opened, "/" when empty
+	late         bool     // not looked at: no time left
 	left         string   // why it is left to a person
 	dir          string   // folder of the application
 	id           string   // number of the WordPress in WP Toolkit
@@ -94,7 +95,9 @@ func (f siteFix) look(ctx context.Context, h *Host) Plan {
 func (f siteFix) apply(ctx context.Context, t *Tx) error {
 	t.sites = nil // the administrator may have changed something before answering
 	started := t.Now()
+	forget := t.remember()
 	list, why := f.find(ctx, t.Host)
+	forget()
 	if why != "" {
 		return reasonError(why)
 	}
@@ -307,7 +310,10 @@ func each(want func(ctx context.Context, h *Host, s *site) bool) func(context.Co
 		all, why := h.hosted(ctx)
 		var list []site
 		for _, s := range all {
-			if want(ctx, h, &s) {
+			if s.late {
+				s.left = "too_long"
+				list = append(list, s)
+			} else if want(ctx, h, &s) {
 				list = append(list, s)
 			}
 		}

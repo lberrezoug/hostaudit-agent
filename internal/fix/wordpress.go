@@ -214,6 +214,12 @@ func (t *Tx) saveSite(ctx context.Context, s site) error {
 		}
 		return nil
 	})
+	out, dberr := t.Out(ctx, "wp-db-size", s.id)
+	database, perr := strconv.ParseUint(strings.TrimSpace(wpNumber.FindString(out)), 10, 40)
+	if dberr != nil || perr != nil {
+		return reasonError("wordpress_unreadable")
+	}
+	size += database
 	if err != nil || w.Unreadable > 0 || size > backupMax {
 		return reasonError("site_large")
 	}
@@ -225,6 +231,8 @@ func (t *Tx) saveSite(ctx context.Context, s site) error {
 	}
 	return nil
 }
+
+var wpNumber = regexp.MustCompile(`(?m)^[0-9]{1,12}\s*$`)
 
 var wpVersion = regexp.MustCompile(`(?m)^[0-9]+\.[0-9]+[0-9A-Za-z.-]{0,30}\s*$`)
 
