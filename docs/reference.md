@@ -12,7 +12,7 @@ cloud-init...), main services and local firewall tools. It then runs the **audit
 | Module | Sections | Runs when |
 |---|---|---|
 | `system` | `system`, `security`, `hardening`, `integrity` | always |
-| `software` | `software`, `containers` | always |
+| `software` | `software`, `containers`, `runtimes` | always; `runtimes` only without a control panel |
 | `plesk` | `plesk` | Plesk is installed |
 | `backups` | `backups` | always (*) |
 | `mail` | `mail` | Postfix is installed (*) |
@@ -29,6 +29,7 @@ Zimbra): it writes these settings its own way, and the agent leaves them alone.
 | Security | SSH settings and weak algorithms, firewall, Fail2ban, extra root accounts, recent SSH keys, suspicious scheduled tasks, ImunifyAV or Imunify360: date and size of the last full scan, schedule, detections (signature, site, log or not; never the path); refused SSH and panel logins and addresses banned by Fail2ban in the last 24 hours (counters only) |
 | Software | names and versions of the installed system packages and which ones come from another repository, so that the platform can compare them with the public lists of vulnerabilities; versions of the main services |
 | Containers | Docker: version, accounts that may control it; for each container: name, Compose project, image and tag, age of the image, state, restarts, memory limit, published ports, and whether it runs as `root`, is privileged or can control Docker. Podman is only recognised. Traefik and Caddy: whether their administration is open, and the names of the sites of Caddy. See below |
+| Programs in Node.js, Python, Java, Ruby and .NET | Without a control panel: name, folder, account, ports, version, framework, development mode, debug mode, public package versions. See below |
 | Hardening | accounts without password, sudo without password, kernel network and memory settings, SELinux or AppArmor, `/tmp` options, `/etc/ld.so.preload`, programs run or set-user-ID files in temporary folders, persistent logs, auditd (counts and flags only) |
 | Integrity (`--deep`) | altered system packages, web shells, PHP hidden in images or placed in upload, image and style folders of websites |
 | Plesk | version, license, automatic updates, two-factor authentication of administrators, restriction of the panel to some networks (policy and number of networks, never the addresses), ModSecurity, Advisor |
@@ -53,9 +54,11 @@ for each PHP-FPM pool its name, account and limits. Each HTTPS site is asked onc
 TLS 1.0 or 1.1. For certificates, the agent looks for the task that renews them (Certbot, acme.sh).
 
 For each open port, the agent reports the name of the program, its system account and its systemd service, read
-from `/proc`. It never reads their environment, which can hold passwords. It looks at command lines for two
-things only, and reports none of them: the title PHP-FPM gives its own processes, to measure their memory, and
-the `artisan` commands of Laravel, to know whether the scheduled tasks and the queue of a site run.
+from `/proc`. It never reads their environment, which can hold passwords. It looks at command lines for three
+things only, and reports none of them: the title PHP-FPM gives its own processes, to measure their memory,
+the `artisan` commands of Laravel, to know whether the scheduled tasks and the queue of a site run, and the way
+a program in Node.js, Python, Java, Ruby or .NET was started, to recognise its folder, its framework and a
+development tool.
 
 Docker is asked for each field by its name. Its variables, command lines and labels can hold passwords: they are
 never read, except the two labels Compose writes for the project and the service. Of the arguments of a container, Docker
@@ -79,6 +82,23 @@ For each WordPress, with or without a control panel, the agent also lists its pl
 folder and their version, read in their header as WordPress does; the files of `mu-plugins`, which always run, are
 listed too. Whether a plugin is switched on is kept in the database, which is not read. When a part of them may be kept
 elsewhere, or could not be read, the list is marked as incomplete.
+
+The applications in Node.js, Python, Java, Ruby and .NET are found from the running programs, with or without a
+website in front of them. Programs of the system itself and those of containers are left out. For each application,
+the agent reports:
+
+- its name, its folder, its systemd service, its account and whether it is `root`, its ports, and the sites of nginx,
+  Apache or Caddy that lead to it;
+- the version of the language and of the framework (Next.js, Nuxt, NestJS, Express, Fastify, Koa, Django, Flask,
+  FastAPI, Tomcat, Spring Boot), and whether they come from a package of the system;
+- whether a development tool runs it (`next dev`, `nodemon`, `runserver`, `flask run`, `--reload`...). `NODE_ENV` is read
+  only in the systemd unit of the application and the file of variables it names, and nothing else of them; started any other way, it is reported as unknown;
+- Django and Flask: whether the debug mode answers to visitors;
+- Tomcat: whether the Manager answers to an address other than the server's own. Spring Boot: the internal pages that Actuator
+  lists to anyone, by their name; none of them is opened;
+- the versions of the installed packages, for Node.js (npm, pnpm and Yarn) and Python. Names from PyPI, pnpm and Yarn
+  are sent as SHA-256 digests, because nothing there tells a private package from a public one: the platform recognises
+  the public ones, and the others stay a digest. Java packages are not listed.
 
 What cannot be told is reported as unknown.
 
@@ -172,7 +192,7 @@ cp agent-linux-amd64 /root/audit/agent
 |---|---|
 | `--out FILE` | File to write. It must not exist yet; it is created with mode 0600. |
 | `--deep` | Adds the slower integrity checks (`dpkg -V`, scan of website files). |
-| `--only a,b` | Runs only these collectors: `system`, `security`, `hardening`, `integrity`, `plesk`, `web`, `mail`, `database`, `backups`, `apps`, `exposure`, `wordpress`, `dns`, `ha`, `logs`, `software`, `containers`. |
+| `--only a,b` | Runs only these collectors: `system`, `security`, `hardening`, `integrity`, `plesk`, `web`, `mail`, `database`, `backups`, `apps`, `exposure`, `wordpress`, `dns`, `ha`, `logs`, `software`, `containers`, `runtimes`. |
 
 `agent version` prints the version. `agent run` takes `--platform`, the code in `AUDIT_CODE` (or `--code`, visible to
 other local users in `ps`) and, for tests, `--keep` (the binary is not removed). The binary is removed
@@ -212,6 +232,10 @@ at most, no redirect followed. A file counts as exposed only when its content is
 content is never written. Fail2ban ignores the server's own addresses by default, so these requests
 ban no one.
 
+Without a control panel, the agent also sends each application in Python or Java a few GET requests on its own port or
+socket, or through its site: a page that does not exist, a file of the Flask debugger, the address of the Tomcat Manager, the index of
+Actuator. It reads 16 KB at most, for 5 seconds at most, sends no password and copies nothing of the answers.
+
 ## Output
 
 One JSON document, versioned by `schema_version`, with the inventory, the modules that ran, and one
@@ -219,7 +243,7 @@ section per collector. Each section has a status (`ok`, `unknown`, `not_applicab
 The inventory only holds fixed names chosen by the agent, plus the system name and version. Examples:
 
 - mail logs are reduced to counters per hosted domain;
-- for Laravel and Node.js applications, only the names and versions of public packages are listed;
-  private packages are counted, never named;
+- for the applications, only the names and versions of public packages are listed; private packages are
+  counted, never named, or sent as a digest when they cannot be told apart;
 - known vulnerabilities are not looked up by the agent: the platform compares the versions with its
   own copy of the public databases.

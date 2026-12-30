@@ -60,8 +60,9 @@ func (s *webSite) behind(body []block, ups map[string][]string) {
 				to = u[0]
 			}
 			s.fastcgi = firstNonEmpty(s.fastcgi, to)
-		case "proxy_pass":
+		case "proxy_pass", "uwsgi_pass", "scgi_pass", "grpc_pass":
 			s.proxied = true
+			s.addSocket(d.args[0])
 			host := hostOf(d.args[0])
 			targets := ups[host]
 			if len(targets) == 0 {
@@ -69,6 +70,7 @@ func (s *webSite) behind(body []block, ups map[string][]string) {
 			}
 			for _, t := range targets {
 				s.addPort(t)
+				s.addSocket(t)
 			}
 		}
 	}
@@ -82,6 +84,19 @@ func hostOf(url string) string {
 	}
 	host, _, _ := strings.Cut(rest, "/")
 	return host
+}
+
+// addSocket keeps the socket of a program of this server: "http://unix:/run/app.sock:/uri"
+// for nginx, "unix:/run/app.sock|http://localhost" for Apache.
+func (s *webSite) addSocket(target string) {
+	_, rest, ok := strings.Cut(target, "unix:")
+	if !ok || !strings.HasPrefix(rest, "/") {
+		return
+	}
+	rest = rest[:strings.IndexAny(rest+":", ":|")]
+	if !slices.Contains(s.sockets, rest) {
+		s.sockets = append(s.sockets, rest)
+	}
 }
 
 // addPort keeps the port of a program of this server.
@@ -125,6 +140,7 @@ func (s *webSite) madeBy(body []block) {
 			} else if d.name != "sethandler" && last != "!" {
 				s.proxied = true
 				s.addPort(hostOf(target))
+				s.addSocket(target)
 			}
 		case "loadmodule":
 			s.modPHP = s.modPHP || regexp.MustCompile(`^php\d*_module$`).MatchString(d.args[0])

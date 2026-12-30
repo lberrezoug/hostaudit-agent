@@ -62,7 +62,7 @@ type Package struct {
 // Result is what one lock file tells.
 type Result struct {
 	Status       string
-	Ecosystem    string // OSV ecosystem name: "Packagist" or "npm"
+	Ecosystem    string // OSV ecosystem name: "Packagist", "npm" or "PyPI"
 	Packages     []Package
 	Private      int   // packages not from the public registry (not named)
 	Invalid      int   // entries whose name or version has an unexpected form
@@ -382,6 +382,8 @@ type collector struct {
 	r     Result
 	seen  map[Package]bool
 	count int
+	// hashAll: nothing tells the private packages from the public ones.
+	hashAll bool
 }
 
 func newCollector(eco string) *collector {
@@ -395,7 +397,7 @@ func (c *collector) add(nameRe *regexp.Regexp, name, version string, dev bool) {
 		c.r.Invalid++
 		return
 	}
-	if c.r.Ecosystem == "npm" && strings.HasPrefix(name, "@") {
+	if c.hashAll || c.r.Ecosystem == "PyPI" || (c.r.Ecosystem == "npm" && strings.HasPrefix(name, "@")) {
 		name = HashName(name)
 	}
 	// A name the privacy filter would refuse (an address, for instance) is

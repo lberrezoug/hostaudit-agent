@@ -43,13 +43,14 @@ type webSite struct {
 	on80     bool // answers on port 80 to other machines
 	addr     string
 	server   string
-	cert     string // file of its certificate
-	fastcgi  string // where its PHP pages are sent
-	modPHP   bool   // PHP runs inside Apache
-	proxied  bool   // handed to another program
-	ports    []int  // of that program, on this server
-	auto     bool   // the web server renews its certificate itself
-	dim      bool   // some of its settings were not read
+	cert     string   // file of its certificate
+	fastcgi  string   // where its PHP pages are sent
+	modPHP   bool     // PHP runs inside Apache
+	proxied  bool     // handed to another program
+	ports    []int    // of that program, on this server
+	sockets  []string // the same, for a program that answers on a socket
+	auto     bool     // the web server renews its certificate itself
+	dim      bool     // some of its settings were not read
 }
 
 // absorb adds what another block says of how the pages are made.
@@ -61,6 +62,7 @@ func (s *webSite) absorb(o webSite) {
 	s.unsure = s.unsure || o.unsure
 	s.dim = s.dim || o.dim
 	s.ports = append(s.ports[:len(s.ports):len(s.ports)], o.ports...)
+	s.sockets = append(s.sockets[:len(s.sockets):len(s.sockets)], o.sockets...)
 }
 
 // webConf reads configuration files within one budget.

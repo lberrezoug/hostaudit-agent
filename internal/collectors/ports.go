@@ -127,7 +127,26 @@ func readUpTo(fsys fs.FS, name string, limit int64) ([]byte, error) {
 
 // listeners maps the inode of each listening socket to "proto/port/scope".
 func listeners(fsys fs.FS) (map[string]string, bool) {
-	out := map[string]string{}
+	at, ok := listenersAt(fsys)
+	if !ok {
+		return nil, false
+	}
+	out := make(map[string]string, len(at))
+	for inode, l := range at {
+		out[inode] = fmt.Sprintf("%s/%d/%s", l.proto, l.port, scope(l.host))
+	}
+	return out, true
+}
+
+// listener is one open port; host is "*" for every address.
+type listener struct {
+	proto, host string
+	port        int
+}
+
+// listenersAt maps the inode of each listening socket to where it listens.
+func listenersAt(fsys fs.FS) (map[string]listener, bool) {
+	out := map[string]listener{}
 	read := false
 	for _, t := range []struct{ file, proto, state string }{{"tcp", "tcp", "0A"}, {"tcp6", "tcp", "0A"}, {"udp", "udp", "07"}, {"udp6", "udp", "07"}} {
 		// proc/net is a link to the folder of the process that reads it.
@@ -146,7 +165,7 @@ func listeners(fsys fs.FS) (map[string]string, bool) {
 			}
 			host, port, ok := procAddr(f[1])
 			if ok {
-				out[f[9]] = fmt.Sprintf("%s/%d/%s", t.proto, port, scope(host))
+				out[f[9]] = listener{t.proto, host, port}
 			}
 		}
 	}

@@ -67,7 +67,10 @@ The normal traces of the tools it runs, and the measured load, are described in
 | WordPress: plugins and themes, with their versions | Yes | Yes |
 | Laravel: version, debug mode, packages | Yes | Yes, with Horizon, Telescope, scheduled tasks and queue |
 | Symfony and other Composer projects | No | Yes |
-| Node.js | Yes | Planned |
+| Node.js: version, development mode, account, packages | Yes, except the account | Yes, with Next.js, Nuxt, NestJS, Express, Fastify and Koa |
+| Python: version, Django and Flask debug mode, development server, account, packages | No | Yes |
+| Java: Tomcat (version, Manager left open), Spring Boot (internal pages left open), account | No | Yes, except the packages |
+| Ruby and .NET | No | Version and account only |
 | Docker | Containers: account, privileges, open ports, memory, age of the image; never their content | The same |
 
 When another control panel manages the server (cPanel, DirectAdmin, ISPConfig, HestiaCP, Zimbra), the parts it
@@ -80,7 +83,7 @@ The full list, section by section, is in [docs/reference.md](docs/reference.md).
 In this order; nothing below is available yet.
 
 1. **Servers without a control panel**, the rest of the chain of a web application:
-   Node.js, Python and Java; PostgreSQL, Redis, MongoDB and Memcached; background jobs,
+   PostgreSQL, Redis, MongoDB and Memcached; background jobs,
    administration tools and secrets left readable.
 2. **Corrections of websites**: certificates, HTTPS, PHP and WordPress.
 3. **cPanel**.

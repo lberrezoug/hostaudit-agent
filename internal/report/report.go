@@ -18,8 +18,9 @@ import (
 // settings of nginx, Apache and PHP, exposure section, program behind each
 // open port, renewal of the certificates; 1.9: Laravel, Symfony and WordPress on
 // servers without a control panel, plugins and themes of every WordPress;
-// 1.10: containers and proxies).
-const SchemaVersion = "1.10"
+// 1.10: containers and proxies; 1.11: applications in Node.js, Python and Java
+// that run on servers without a control panel).
+const SchemaVersion = "1.11"
 
 // Status of one section.
 type Status string

@@ -278,6 +278,9 @@ func (s *webSite) caddyBody(body [][]string) (tls, listing bool, roots []string)
 				if p := localPort(a); p > 0 {
 					s.ports = append(s.ports, p)
 				}
+				if strings.HasPrefix(a, "unix/") {
+					s.addSocket("unix:" + strings.TrimPrefix(a, "unix/"))
+				}
 			}
 		}
 		if opens {
