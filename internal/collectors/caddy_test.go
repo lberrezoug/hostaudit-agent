@@ -91,6 +91,14 @@ func TestCaddySaysNothingItDidNotRead(t *testing.T) {
 	if got, w := caddyOf(t, "shop.example.test\nroot * /srv/shop\nfile_server\n"); w.partial || w.unsureList || len(w.folders) != 1 || !got["shop.example.test"].auto {
 		t.Errorf("%+v %+v", got, w)
 	}
+	if got, w := caddyOf(t, "{$DOMAIN} {\n\tfile_server\n}\n"); len(got) != 0 || !w.partial || !w.unsureList {
+		t.Errorf("%+v", got)
+	}
+	// A page written in the settings: its braces and words are not settings.
+	text := "one.example.test {\n\trespond <<HTML\n\t\t}\n\t\tfake.example.test {\n\t\tbrowse\n\tHTML 200\n\trespond `a\n}\n}` 200\n\trespond \"x \\\" y\nimport z\n\" 200\n\theader a \"b\"\n}\ntwo.example.test {\n\trespond ok\n}\n"
+	if got, w := caddyOf(t, text); len(got) != 2 || !got["two.example.test"].auto || len(w.listing) != 0 || w.partial {
+		t.Errorf("%+v %+v", got, w.listing)
+	}
 	for _, s := range []string{"", "}", "{", "a.example.test,", "a.example.test {", "{\n}\n}\n}", "tls {"} {
 		caddyOf(t, s)
 	}

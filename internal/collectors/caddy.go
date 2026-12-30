@@ -37,12 +37,20 @@ func caddyfile(s string) caddyConf {
 			c.sites[n-1].body = append(c.sites[n-1].body, w)
 		}
 	}
+	closing := "" // of a text written on several lines: what it holds is not a setting
 	for _, l := range strings.Split(s, "\n") {
+		if closing != "" {
+			if closesText(l, closing) {
+				closing = ""
+			}
+			continue
+		}
 		w := caddyWords(l)
 		if len(w) == 0 {
 			continue
 		}
 		last := w[len(w)-1]
+		closing = opensText(w)
 		switch {
 		case w[0] == "}" && depth > 0:
 			depth--
@@ -84,6 +92,37 @@ func caddyAddrs(head []string) []string {
 		}
 	}
 	return out
+}
+
+// opensText tells what ends a text that goes on over the next lines: the mark of
+// a "<<MARK" block, a backquote or a quote; empty when the line is complete.
+func opensText(w []string) string {
+	if m, ok := strings.CutPrefix(w[len(w)-1], "<<"); ok && m != "" {
+		return m
+	}
+	open := byte(0)
+	l := strings.Join(w, " ")
+	for i := 0; i < len(l); i++ {
+		switch c := l[i]; {
+		case open == 0 && (c == '"' || c == '`') && (i == 0 || l[i-1] == ' '):
+			open = c
+		case open == '"' && c == '\\':
+			i++
+		case c == open:
+			open = 0
+		}
+	}
+	if open == 0 {
+		return ""
+	}
+	return string(open)
+}
+
+func closesText(l, mark string) bool {
+	if mark == "`" || mark == `"` {
+		return strings.Contains(strings.ReplaceAll(l, `\"`, ""), mark)
+	}
+	return strings.HasPrefix(strings.TrimSpace(l), mark)
 }
 
 // option gives the first argument of a global option, and whether it is set.
@@ -149,6 +188,9 @@ func (w *webConf) caddySites() []webSite {
 		for _, a := range b.addrs {
 			m := caddySite.FindStringSubmatch(a)
 			if m == nil || m[2] != "" {
+				if strings.Contains(a, "{") { // a variable: the name of this site is not known
+					w.partial, w.unsureList, w.unsureWide = true, true, true
+				}
 				continue
 			}
 			one, port := s, m[len(m)-1]
