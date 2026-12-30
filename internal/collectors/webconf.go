@@ -48,6 +48,8 @@ type webSite struct {
 	modPHP   bool   // PHP runs inside Apache
 	proxied  bool   // handed to another program
 	ports    []int  // of that program, on this server
+	auto     bool   // the web server renews its certificate itself
+	dim      bool   // some of its settings were not read
 }
 
 // absorb adds what another block says of how the pages are made.
@@ -57,6 +59,7 @@ func (s *webSite) absorb(o webSite) {
 	s.modPHP = s.modPHP || o.modPHP
 	s.proxied = s.proxied || o.proxied
 	s.unsure = s.unsure || o.unsure
+	s.dim = s.dim || o.dim
 	s.ports = append(s.ports[:len(s.ports):len(s.ports)], o.ports...)
 }
 
@@ -79,6 +82,7 @@ type webConf struct {
 	tests      int                       // conditions judged
 	compiled   int                       // regular expressions
 	patterns   map[string]*regexp.Regexp // compiled once; nil when Go does not read one
+	caddy      bool                      // its settings exist
 	unsureList bool                      // a site may show the list of a folder
 	unsureWide bool                      // a site may serve a whole branch of the system
 	nginx80    bool                      // nginx answers on port 80 to other machines
@@ -840,9 +844,9 @@ func (w *webConf) apacheSites() []webSite {
 }
 
 // otherWebServers are the settings of web servers this file does not read.
-var otherWebServers = []string{"etc/caddy/Caddyfile", "etc/lighttpd/lighttpd.conf", "usr/local/lsws/conf/httpd_config.conf", "usr/local/nginx/conf/nginx.conf", "usr/local/apache2/conf/httpd.conf", "etc/openresty/nginx.conf", "usr/local/openresty/nginx/conf/nginx.conf"}
+var otherWebServers = []string{"etc/lighttpd/lighttpd.conf", "usr/local/lsws/conf/httpd_config.conf", "usr/local/nginx/conf/nginx.conf", "usr/local/apache2/conf/httpd.conf", "etc/openresty/nginx.conf", "usr/local/openresty/nginx/conf/nginx.conf"}
 
-// all reads the sites of nginx and Apache.
+// all reads the sites of nginx, Apache and Caddy.
 func (w *webConf) all() []webSite {
 	var out []webSite
 	if _, err := fs.Stat(w.fsys, "etc/nginx/nginx.conf"); err == nil {
@@ -868,6 +872,10 @@ func (w *webConf) all() []webSite {
 		}
 	}
 	out = append(out, apache...)
+	if _, err := fs.Stat(w.fsys, caddyMain); err == nil {
+		w.caddy = true
+		out = append(out, w.caddySites()...)
+	}
 	for _, name := range otherWebServers {
 		if _, err := fs.Stat(w.fsys, name); err == nil {
 			w.partial = true

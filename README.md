@@ -52,8 +52,8 @@ The normal traces of the tools it runs, and the measured load, are described in
 | System: updates, end of support, disks, memory, failed services | Yes | Yes |
 | Security: SSH, firewall, Fail2ban, accounts, hardening, integrity | Yes | Yes |
 | Installed packages, compared with public vulnerability lists | Yes | Yes |
-| Websites: certificates and HTTPS (nginx, Apache) | Yes | Yes, with old TLS versions and automatic renewal |
-| Settings of nginx and Apache: folder lists, status pages, folders served too widely | No | Yes |
+| Websites: certificates and HTTPS (nginx, Apache; Caddy without a panel) | Yes | Yes, with old TLS versions and automatic renewal |
+| Settings of nginx, Apache and Caddy: folder lists, status pages, folders served too widely | No | Yes |
 | Program, account and service behind each open port | No | Yes |
 | MariaDB and MySQL | Yes | Yes |
 | Mail: SPF, DKIM, DMARC, open relay, queue, stolen mailboxes | Yes | Partly |
@@ -61,7 +61,8 @@ The normal traces of the tools it runs, and the measured load, are described in
 | Backups: schedule, age, remote copy | Yes | Partly |
 | Exposed files and security headers | Yes | Yes |
 | PHP and PHP-FPM settings | Yes | Yes |
-| HAProxy, Varnish, Caddy, lighttpd, OpenLiteSpeed | No | Version only |
+| Administration of Traefik and Caddy left open | Yes | Yes |
+| HAProxy, Varnish, lighttpd, OpenLiteSpeed | No | Version only |
 | WordPress: version, debug mode, automatic updates, rights of its settings | Yes, through WP Toolkit | Yes |
 | WordPress: plugins and themes, with their versions | Yes | Yes |
 | Laravel: version, debug mode, packages | Yes | Yes, with Horizon, Telescope, scheduled tasks and queue |
@@ -79,7 +80,7 @@ The full list, section by section, is in [docs/reference.md](docs/reference.md).
 In this order; nothing below is available yet.
 
 1. **Servers without a control panel**, the rest of the chain of a web application:
-   Docker, Traefik and Caddy; Node.js, Python and Java; PostgreSQL, Redis, MongoDB and Memcached; background jobs,
+   Node.js, Python and Java; PostgreSQL, Redis, MongoDB and Memcached; background jobs,
    administration tools and secrets left readable.
 2. **Corrections of websites**: certificates, HTTPS, PHP and WordPress.
 3. **cPanel**.

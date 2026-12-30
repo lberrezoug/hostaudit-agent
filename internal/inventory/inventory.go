@@ -128,6 +128,7 @@ var services = []probe{
 	{"dovecot", []string{"usr/sbin/dovecot"}},
 	{"nginx", []string{"usr/sbin/nginx"}},
 	{"apache", []string{"usr/sbin/apache2", "usr/sbin/httpd"}},
+	{"caddy", []string{"usr/bin/caddy"}},
 	{"named", []string{"usr/sbin/named"}},
 	{"proftpd", []string{"usr/sbin/proftpd"}},
 	{"sshd", []string{"usr/sbin/sshd"}},

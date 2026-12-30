@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"agent/internal/collect"
@@ -39,12 +40,17 @@ func plainWeb(ctx context.Context, d collect.Deps, now time.Time) (map[string]an
 			slices.Sort(m.ports)
 			s["backend_ports"] = toAny(slices.Compact(m.ports))
 		}
-		m.php(d.FS, s, pools, module, w.unread)
+		m.php(d.FS, s, pools, module, w.unread || m.dim)
 		if m.ssl && d.Probe != nil && ctx.Err() == nil {
 			at := firstNonEmpty(m.addr, "127.0.0.1")
 			c := certificate(ctx, d, at, m.domain, now)
+			if i, _ := c["issuer"].(string); m.server == "caddy" && strings.HasPrefix(i, "Caddy Local Authority") {
+				c["self_signed"] = true // its own authority: browsers refuse it
+			}
 			s["certificate"] = c
-			if auto, sure, ours := renew.of(m); sure {
+			if auto, sure, ours := renew.of(m); m.auto {
+				s["cert_auto"] = true
+			} else if sure {
 				s["cert_auto"] = auto
 			} else if ours {
 				s["cert_auto"] = nil // a free certificate, and nothing certain
@@ -205,7 +211,7 @@ func plainHosted(fsys fs.FS) (map[string]hostedSite, []string) {
 		sites[m.domain] = hostedSite{hosting: "physical", ssl: m.ssl, ip: firstNonEmpty(m.addr, ip), apache: m.server == "apache"}
 		domains = append(domains, m.domain)
 	}
-	if w.nginx == nil && w.apache == nil {
+	if w.nginx == nil && w.apache == nil && !w.caddy {
 		return nil, nil
 	}
 	return sites, domains

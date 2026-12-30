@@ -18,7 +18,7 @@ cloud-init...), main services and local firewall tools. It then runs the **audit
 | `mail` | `mail` | Postfix is installed (*) |
 | `database` | `database` | MariaDB or MySQL is installed (*) |
 | `services` | `dns`, `ha`, `logs` | Always |
-| `sites` | `wordpress`, `apps`, `exposure`, `web` | Plesk, nginx or Apache is installed (*) |
+| `sites` | `wordpress`, `apps`, `exposure`, `web` | Plesk, nginx, Apache or Caddy is installed (*) |
 
 (*) Not when a control panel other than Plesk manages the server (cPanel, DirectAdmin, ISPConfig, HestiaCP,
 Zimbra): it writes these settings its own way, and the agent leaves them alone.
@@ -43,7 +43,7 @@ Zimbra): it writes these settings its own way, and the agent leaves them alone.
 
 ### Without a control panel
 
-The websites are read from the settings of nginx and Apache (name, HTTPS, redirect, certificate; with
+The websites are read from the settings of nginx, Apache and Caddy (name, HTTPS, redirect, certificate; with
 `--deep`, the files of their folders), the mail server from `postconf`, and the database on its local
 socket as `root`, with the same read-only queries. Of nginx and Apache, the agent also keeps: whether a site
 lists the files of a folder, serves a whole branch of the system (`/`, `/etc`, `/home`) or shows its status page
@@ -61,7 +61,7 @@ Docker is asked for each field by its name. Its variables, command lines and lab
 never read, except the two labels Compose writes for the project and the service. Of the arguments of a container, Docker
 only answers whether `--api.insecure` is one of them. The content of a container is not read.
 
-Laravel, Symfony, WordPress and the other Composer projects are looked for in the folders that nginx and Apache
+Laravel, Symfony, WordPress and the other Composer projects are looked for in the folders that nginx, Apache and Caddy
 serve. For each of them, the agent reports:
 
 - the sites that serve it, its version, the versions of its public packages, and whether files such as `.env` can be downloaded;

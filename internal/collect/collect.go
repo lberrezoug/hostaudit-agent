@@ -36,7 +36,7 @@ func Timeout(deep bool) time.Duration {
 // Env describes what is installed on the server.
 type Env struct {
 	HasPlesk, HasMariaDB, HasPostfix, IsDebianLike bool
-	// HasWeb: nginx or Apache. OtherPanel: a control panel other than Plesk,
+	// HasWeb: nginx, Apache or Caddy. OtherPanel: a control panel other than Plesk,
 	// which writes the settings itself (EXP-19).
 	HasWeb, OtherPanel bool
 }
@@ -94,7 +94,7 @@ func EnvFrom(inv inventory.Inventory) Env {
 		HasMariaDB:   inv.Has("mariadb"),
 		HasPostfix:   inv.Has("postfix"),
 		IsDebianLike: inv.OS.Family == inventory.FamilyDebian,
-		HasWeb:       inv.Has("nginx") || inv.Has("apache"),
+		HasWeb:       inv.Has("nginx") || inv.Has("apache") || inv.Has("caddy"),
 		OtherPanel:   inv.OtherPanel(),
 	}
 }
@@ -151,7 +151,7 @@ func Detect(fsys fs.FS) Env {
 		HasMariaDB:   has("usr/sbin/mariadbd", "usr/sbin/mysqld", "usr/libexec/mariadbd", "usr/libexec/mysqld"),
 		HasPostfix:   has("usr/sbin/postfix"),
 		IsDebianLike: has("etc/debian_version"),
-		HasWeb:       has("usr/sbin/nginx", "usr/sbin/apache2", "usr/sbin/httpd"),
+		HasWeb:       has("usr/sbin/nginx", "usr/sbin/apache2", "usr/sbin/httpd", "usr/bin/caddy"),
 	}
 }
 

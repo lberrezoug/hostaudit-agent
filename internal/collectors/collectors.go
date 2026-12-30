@@ -51,6 +51,6 @@ func Modules() []collect.Module {
 		{Name: "mail", Collectors: []collect.Collector{Mail{}}, Applies: known("postfix")},
 		{Name: "database", Collectors: []collect.Collector{Database{}}, Applies: known("mariadb")},
 		{Name: "services", Collectors: []collect.Collector{DNS{}, HA{}, Logs{}}, Applies: always},
-		{Name: "sites", Collectors: []collect.Collector{WordPress{}, Apps{}, Exposure{}, Web{}}, Applies: known("plesk", "nginx", "apache")},
+		{Name: "sites", Collectors: []collect.Collector{WordPress{}, Apps{}, Exposure{}, Web{}}, Applies: known("plesk", "nginx", "apache", "caddy")},
 	}
 }

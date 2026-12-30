@@ -94,7 +94,9 @@ func TestSiteFilesOfSettingsKeptElsewhere(t *testing.T) {
 		"settings not read":       {fstest.MapFS{"etc/nginx/nginx.conf": text("http { include /home/a/nginx.conf; }")}, scan.StatusMissing, 0},
 		"Include of a folder":     {fstest.MapFS{"etc/httpd/conf/httpd.conf": text("Include conf.d"), "etc/httpd/conf.d/a.conf": text("DocumentRoot /srv/web"), "srv/web/a.php": php}, scan.StatusOK, 1},
 		"stray brace":             {fstest.MapFS{"etc/nginx/nginx.conf": text("} http { server { root /srv/web; } }"), "srv/web/a.php": php}, scan.StatusMissing, 0},
-		"another web server":      {fstest.MapFS{"etc/caddy/Caddyfile": text("a.example.test")}, scan.StatusMissing, 0},
+		"another web server":      {fstest.MapFS{"etc/lighttpd/lighttpd.conf": text("x")}, scan.StatusMissing, 0},
+		"Caddy":                   {fstest.MapFS{"etc/caddy/Caddyfile": text("a.example.test {\nroot * /srv/web\nfile_server\n}"), "srv/web/a.php": php}, scan.StatusOK, 1},
+		"Caddy, folder not said":  {fstest.MapFS{"etc/caddy/Caddyfile": text("a.example.test {\nfile_server\n}")}, scan.StatusMissing, 0},
 	} {
 		if r := scanPlain(c.m); r.Status != c.want || len(r.Sites) != c.n {
 			t.Errorf("%s: %+v", name, r)

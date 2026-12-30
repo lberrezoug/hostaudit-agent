@@ -124,8 +124,8 @@ func TestProxiesOfTheServer(t *testing.T) {
 	if traefikYAML("log:\n  insecure: true\napi:\n  dashboard: true\n") || !traefikYAML("api: {dashboard: true, insecure: true}") || traefikTOML("[api]\ninsecure = false\n[x]\ninsecure = true") || !traefikTOML("[api]\n  insecure = true") {
 		t.Error("traefik")
 	}
-	if admin, sites, _ := caddyfile("one.example.test\nreverse_proxy two.example.test\n"); admin != "local" || !reflect.DeepEqual(sites, []string{"one.example.test"}) {
-		t.Errorf("%s %v", admin, sites)
+	if sites := caddyfile("one.example.test\nreverse_proxy two.example.test\n").names(); !reflect.DeepEqual(sites, []string{"one.example.test"}) {
+		t.Errorf("%v", sites)
 	}
 	for s, want := range map[string]string{"off": "off", "unix//run/caddy.sock": "local", "localhost:2019": "local", "127.0.0.1:2019": "local", ":2019": "public", "[::]:2019": "public", "{$ADMIN}": "unknown", "host.example.test:1": "unknown"} {
 		if got := caddyAdmin(s); got != want {
