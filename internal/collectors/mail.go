@@ -89,7 +89,14 @@ func (m Mail) Collect(ctx context.Context, d collect.Deps) (map[string]any, erro
 	notes = append(notes, mailServer(ctx, d, now(), f)...)
 	if out, err := run(ctx, d, "server-pref"); err == nil {
 		if v, ok := colonPairs(out)["email-password-hashing"]; ok {
-			f["password_hashing"] = v == "true"
+			if v = strings.ToLower(strings.TrimSpace(v)); v == "true" || v == "false" {
+				f["password_hashing"] = v == "true"
+			}
+		}
+	}
+	if out, err := run(ctx, d, "mail-storage"); err == nil {
+		if n, ok := mailboxStorage(out); ok {
+			f["mailbox_storage"] = n
 		}
 	}
 	var hosted []string
@@ -105,14 +112,9 @@ func (m Mail) Collect(ctx context.Context, d collect.Deps) (map[string]any, erro
 // mailServer reads the settings of Postfix and Dovecot themselves and the
 // queue, the same with or without a control panel.
 func mailServer(ctx context.Context, d collect.Deps, now time.Time, f map[string]any) (notes []string) {
-	if out, err := run(ctx, d, "postfix-tls"); err == nil {
-		p := keyValues(out)
-		f["tls_protocols"], f["smtp_auth_tls_only"] = p["smtpd_tls_protocols"], p["smtpd_tls_auth_only"] == "yes"
-	}
-	if out, err := run(ctx, d, "dovecot-config"); err == nil {
-		s := string(out)
-		f["imap_cleartext_auth"] = strings.Contains(s, "auth_allow_cleartext = yes") || strings.Contains(s, "disable_plaintext_auth = no")
-		f["weak_auth_schemes"] = strings.Contains(s, "auth_allow_weak_schemes = yes")
+	mailLogins(ctx, d, f)
+	if out, err := run(ctx, d, "dovecot-config"); err == nil && len(out) > 0 {
+		f["weak_auth_schemes"] = strings.Contains(string(out), "auth_allow_weak_schemes = yes")
 	}
 	// A very large queue is cut at the most a command may return: what was read is
 	// kept, and said to be a minimum. It is when it matters most.
@@ -127,9 +129,6 @@ func mailServer(ctx context.Context, d collect.Deps, now time.Time, f map[string
 		f["queue"] = q
 	} else {
 		notes = append(notes, "mail queue could not be read entirely")
-	}
-	if out, err := run(ctx, d, "doveconf-auth"); err == nil {
-		f["auth_mechanisms_weak"] = weakMechanisms(out)
 	}
 	if out, err := run(ctx, d, "postconf-helo"); err == nil {
 		p := keyValues(out)
@@ -347,23 +346,6 @@ func (m Mail) logStats(ctx context.Context, d collect.Deps, now time.Time, hoste
 		delete(logs, "since") // partial reads are not reported
 	}
 	f["logs"] = logs
-}
-
-// weakMechanisms lists the challenge-response mechanisms Dovecot accepts;
-// they need passwords stored in clear or reversible form.
-func weakMechanisms(out []byte) []string {
-	_, v, _ := strings.Cut(string(out), "=")
-	on := map[string]bool{}
-	for _, w := range strings.Fields(strings.ToLower(v)) {
-		on[w] = true
-	}
-	weak := []string{}
-	for _, w := range []string{"digest-md5", "cram-md5", "apop"} {
-		if on[w] {
-			weak = append(weak, w)
-		}
-	}
-	return weak
 }
 
 // keyValues reads "name = value" lines (postconf, doveconf).

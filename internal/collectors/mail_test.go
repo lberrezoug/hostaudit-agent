@@ -121,18 +121,6 @@ func TestMailLogsTooLarge(t *testing.T) {
 	}
 }
 
-func TestWeakMechanisms(t *testing.T) {
-	for in, want := range map[string]string{
-		"auth_mechanisms = plain login digest-md5 cram-md5 apop\n": "[digest-md5 cram-md5 apop]",
-		"auth_mechanisms = plain login\n":                          "[]",
-		"auth_mechanisms = PLAIN CRAM-MD5\n":                       "[cram-md5]",
-	} {
-		if got := fmt.Sprint(weakMechanisms([]byte(in))); got != want {
-			t.Errorf("%q -> %s, want %s", in, got, want)
-		}
-	}
-}
-
 func TestMailLogsKeepNewestWhenOldestDoNotFit(t *testing.T) {
 	f, err := Mail{MaxLogBytes: 10000}.Collect(context.Background(), labDeps(t))
 	if err != nil {

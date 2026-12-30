@@ -170,13 +170,19 @@ func Allowlist() []Spec {
 		p("greylisting", "bin", "grey_listing", "--info-server"),
 		p("spamassassin", "bin", "spamassassin", "--info-server"),
 		{ID: "mail-queue", Path: "/usr/sbin/postqueue", Args: []string{"-j"}},
-		{ID: "postfix-tls", Path: "/usr/sbin/postconf", Args: []string{"smtpd_tls_protocols", "smtpd_tls_auth_only"}},
+		{ID: "postfix-tls", Path: "/usr/sbin/postconf", Args: []string{"smtpd_tls_protocols", "smtpd_tls_auth_only", "smtpd_tls_security_level", "smtpd_sasl_auth_enable", "smtpd_sasl_type"}},
+		// What a service of master.cf sets for itself (postconf(1), option -P).
+		{ID: "postfix-services", Path: "/usr/sbin/postconf", Args: []string{"-P", "*/inet/smtpd_sasl_auth_enable", "*/inet/smtpd_tls_auth_only", "*/inet/smtpd_tls_security_level", "*/inet/smtpd_tls_wrappermode"}},
 		{ID: "dovecot-config", Path: "/usr/bin/doveconf", Args: []string{"-n"}},
+		{ID: "dovecot-allow-cleartext", Path: "/usr/bin/doveconf", Args: []string{"-h", "auth_allow_cleartext"}},     // Dovecot 2.4
+		{ID: "dovecot-disable-plaintext", Path: "/usr/bin/doveconf", Args: []string{"-h", "disable_plaintext_auth"}}, // Dovecot 2.3
 		{ID: "doveconf-auth", Path: "/usr/bin/doveconf", Args: []string{"auth_mechanisms"}},
 		{ID: "postconf-access", Path: "/usr/sbin/postconf", Args: []string{"inet_interfaces", "mynetworks", "smtpd_relay_restrictions", "smtpd_recipient_restrictions"}},
 		{ID: "postconf-helo", Path: "/usr/sbin/postconf", Args: []string{"smtp_helo_name", "smtp_bind_address", "myhostname"}},
 		// Domains whose mail is delivered on this server: hosted here with the mail
 		// service on. For any other one, the mail leaves for its own mail server.
+		// One line of four numbers, also without a mailbox. Counters only: the passwords are never asked for.
+		p("mail-storage", "db", "-Ne", "select count(*), coalesce(sum(a.type = 'crypt'), 0), coalesce(sum(a.type = 'sym'), 0), coalesce(sum(a.type = 'plain'), 0) from mail m join accounts a on a.id = m.account_id"),
 		p("mail-domains", "db", "-Ne", localMailDomains),
 		// Mailboxes forwarding outside the server (domain and count only).
 		p("mail-forwards", "db", "-Ne", "select d.name, count(distinct m.id) from mail m join domains d on d.id = m.dom_id join mail_redir r on r.mn_id = m.id where m.mail_group = 'true' and lower(substring_index(r.address, '@', -1)) not in ("+localMailDomains+") group by d.name"),

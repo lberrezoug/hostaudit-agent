@@ -122,6 +122,7 @@ func Commands() []runner.Spec {
 		cmd("server-pref", plesk, "bin", "server_pref", "--show"),
 		cmd("doveconf-mechanisms", "/usr/bin/doveconf", "auth_mechanisms"),
 		cmd("doveconf", "/usr/bin/doveconf", "-n"),
+		cmd("postfix-tls-only", "/usr/sbin/postconf", "-h", "smtpd_tls_auth_only"),
 		cmd("site-list", plesk, "bin", "site", "--list"),
 		arg(siteArg, cmd("site-info", plesk, "bin", "site", "--info", "{}")),
 		arg(siteArg, cmd("php-show", plesk, "bin", "site", "--show-php-settings", "{}")),

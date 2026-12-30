@@ -482,6 +482,43 @@ func pleskServer(t *testing.T) *server {
 	return newServer(t, map[string]string{"usr/local/psa/version": "18.0", "etc/os-release": debian})
 }
 
+func TestMailMethodsLeftInPostfixOnly(t *testing.T) {
+	s := pleskServer(t)
+	s.on["doveconf-mechanisms"] = says("auth_mechanisms = plain login\n", 0)
+	s.on["mechanisms-set"] = func(a []string) (string, int) {
+		s.put("etc/postfix/sasl/smtpd.conf", "mech_list: "+a[0]+"\n")
+		return "", 0
+	}
+	s.put("etc/postfix/sasl/smtpd.conf", "sql_passwd: secret\nmech_list: PLAIN LOGIN DIGEST-MD5\n")
+	res, j := s.correct("mail.hashed_auth_conflict")
+	s.want(res["mail.hashed_auth_conflict"], Done, "")
+	if got := s.file("etc/postfix/sasl/smtpd.conf"); got != "mech_list: PLAIN LOGIN\n" {
+		t.Fatal(got)
+	}
+	if s.undo(j) != 0 || s.file("etc/postfix/sasl/smtpd.conf") != "mech_list: PLAIN LOGIN DIGEST-MD5\n" {
+		t.Fatal("not put back")
+	}
+	for _, text := range []string{"pwcheck_method: auxprop\n", ""} { // not said: every method may be offered
+		s.put("etc/postfix/sasl/smtpd.conf", text)
+		if p := lookMechanisms(context.Background(), s.Host); p.State != Blocked {
+			t.Errorf("%q %+v", text, p)
+		}
+	}
+}
+
+func TestMailEncryptionLooksAtBothPrograms(t *testing.T) {
+	for _, c := range []struct {
+		dovecot, postfix string
+		on, known        bool
+	}{{"# 2.4\n", "yes\n", true, true}, {"# 2.4\n", "no\n", false, true}, {"auth_allow_cleartext = yes\n", "yes\n", false, true}, {"# 2.4\n", "", false, false}, {"", "yes\n", false, false}} {
+		s := pleskServer(t)
+		s.on["doveconf"], s.on["postfix-tls-only"] = says(c.dovecot, 0), says(c.postfix, 0)
+		if on, known := cleartextRefused(context.Background(), s.Host); on != c.on || known != c.known {
+			t.Errorf("%+v: %v %v", c, on, known)
+		}
+	}
+}
+
 func TestPleskMail(t *testing.T) {
 	s := pleskServer(t)
 	state := map[string]string{"dkim": "off", "limits": "off", "mailbox": "50", "spf": "off", "mode": `Reject mail when SPF resolves to "fail" (deny)`, "mech": "plain login digest-md5 cram-md5 apop"}
@@ -496,6 +533,7 @@ func TestPleskMail(t *testing.T) {
 		return "SPF spam protection: " + state["spf"] + "\nSPF checking mode: " + state["mode"] + "\n", 0
 	}
 	s.on["doveconf-mechanisms"] = func([]string) (string, int) { return "auth_mechanisms = " + state["mech"] + "\n", 0 }
+	s.put("etc/postfix/sasl/smtpd.conf", "mech_list: PLAIN LOGIN DIGEST-MD5 CRAM-MD5\n")
 	set := func(k, v string) func([]string) (string, int) {
 		return func(a []string) (string, int) {
 			if len(a) == 1 {
@@ -508,7 +546,11 @@ func TestPleskMail(t *testing.T) {
 	s.on["dkim-on"], s.on["dkim-off"] = set("dkim", "on"), set("dkim", "off")
 	s.on["limits-on"], s.on["limits-off"], s.on["limits-mailbox"] = set("limits", "on"), set("limits", "off"), set("mailbox", "")
 	s.on["spf-on"], s.on["spf-off"], s.on["spf-behavior"] = set("spf", "on"), set("spf", "off"), set("mode", "")
-	s.on["mechanisms-set"] = set("mech", "")
+	s.on["mechanisms-set"] = func(a []string) (string, int) { // Plesk sets both programs
+		state["mech"] = a[0]
+		s.put("etc/postfix/sasl/smtpd.conf", "mech_list: "+a[0]+"\n")
+		return "", 0
+	}
 	res, j := s.correct("mail.dkim", "mail.outgoing_limits", "mail.spf", "mail.weak_auth_mechanisms")
 	for id, r := range res {
 		if r.State != Done {

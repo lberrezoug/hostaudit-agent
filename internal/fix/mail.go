@@ -3,6 +3,7 @@ package fix
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -20,6 +21,7 @@ func mailActions() []Action {
 		{ID: "mail.outgoing_limits", Look: lookSwitch("", mailOption("Limits on outgoing email messages")), Apply: applyLimits},
 		pleskSwitch("mail.cleartext_auth", "cleartext-off", "cleartext-on", "", cleartextRefused),
 		{ID: "mail.weak_auth_mechanisms", Look: lookMechanisms, Apply: applyMechanisms},
+		{ID: "mail.hashed_auth_conflict", Look: lookMechanisms, Apply: applyMechanisms}, // the same change, asked for another reason
 		{ID: "mail.log_coverage", Look: lookRotation, Apply: applyRotation},
 	}
 }
@@ -115,7 +117,11 @@ func cleartextRefused(ctx context.Context, h *Host) (bool, bool) {
 	if err != nil || out == "" {
 		return false, false
 	}
-	return !strings.Contains(out, "auth_allow_cleartext = yes") && !strings.Contains(out, "disable_plaintext_auth = no"), true
+	smtp, err := h.Out(ctx, "postfix-tls-only")
+	if smtp = strings.TrimSpace(smtp); err != nil || (smtp != "yes" && smtp != "no") {
+		return false, false
+	}
+	return smtp == "yes" && !strings.Contains(out, "auth_allow_cleartext = yes") && !strings.Contains(out, "disable_plaintext_auth = no"), true
 }
 
 // spfBehaviors are the numbers of the modes of Plesk, by the start of their name.
@@ -172,12 +178,25 @@ func applyLimits(ctx context.Context, t *Tx) error {
 	return t.Do(ctx, "limits-mailbox", mailboxLimit)
 }
 
-// authMechanisms reads the ways to log in to the mailboxes, in the order kept by Plesk.
+// authMechanisms reads the ways to log in to the mailboxes, in the order kept by
+// Plesk: those of Dovecot, then those that only Postfix still offers.
 func (h *Host) authMechanisms(ctx context.Context) (list string, weak int, ok bool) {
 	out, err := h.Out(ctx, "doveconf-mechanisms")
 	_, v, found := strings.Cut(out, "=")
 	list = strings.ToUpper(strings.Join(strings.Fields(v), " "))
 	if err != nil || !found || !mechanisms.MatchString(list) {
+		return "", 0, false
+	}
+	smtp, ok := h.saslMechanisms()
+	if !ok {
+		return "", 0, false
+	}
+	for _, m := range smtp {
+		if !slices.Contains(strings.Fields(list), m) {
+			list += " " + m
+		}
+	}
+	if !mechanisms.MatchString(list) {
 		return "", 0, false
 	}
 	for _, m := range strings.Fields(list) {
@@ -186,6 +205,25 @@ func (h *Host) authMechanisms(ctx context.Context) (list string, weak int, ok bo
 		}
 	}
 	return list, weak, true
+}
+
+var mechList = regexp.MustCompile(`(?im)^[ \t]*mech_list[ \t]*:[ \t]*(\S.*?)[ \t]*\r?$`)
+
+// saslMechanisms reads what Postfix offers: this line only, as the file can hold a password.
+func (h *Host) saslMechanisms() ([]string, bool) {
+	name := "/etc/sasl2/smtpd.conf"
+	if h.Debian() {
+		name = "/etc/postfix/sasl/smtpd.conf"
+	}
+	b, err := h.Read(name)
+	if err != nil {
+		return nil, false
+	}
+	m := mechList.FindSubmatch(b)
+	if m == nil {
+		return nil, false
+	}
+	return strings.Fields(strings.ToUpper(string(m[1]))), true
 }
 
 func lookMechanisms(ctx context.Context, h *Host) Plan {

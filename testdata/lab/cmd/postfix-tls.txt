@@ -1,2 +1,5 @@
 smtpd_tls_protocols = TLSv1.2 TLSv1.3
 smtpd_tls_auth_only = yes
+smtpd_tls_security_level = may
+smtpd_sasl_auth_enable = yes
+smtpd_sasl_type = cyrus

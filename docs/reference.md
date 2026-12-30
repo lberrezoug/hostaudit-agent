@@ -34,7 +34,7 @@ Zimbra): it writes these settings its own way, and the agent leaves them alone.
 | Plesk | version, license, automatic updates, two-factor authentication of administrators, restriction of the panel to some networks (policy and number of networks, never the addresses), ModSecurity, Advisor |
 | Websites | PHP versions and settings, certificates, HTTPS redirect, exposed files, security headers |
 | Applications | WordPress (through WP Toolkit), Laravel and Node.js: versions, debug mode, public package versions. Without a control panel: see below |
-| Mail | SPF, DKIM, DMARC, antispam and mail antivirus running (fixed program names: ClamAV, Dr.Web, Kaspersky, SpamAssassin, Rspamd, Amavis), sending limits, open relay, queue, signs of a stolen mailbox, refused logins of the last 24 hours, mail sent by the sites (counters only) |
+| Mail | Login methods offered by Dovecot and Postfix, logins accepted without encryption, number of mailboxes with a hashed or a readable password (never the passwords), SPF, DKIM, DMARC, antispam and mail antivirus running (fixed program names: ClamAV, Dr.Web, Kaspersky, SpamAssassin, Rspamd, Amavis), sending limits, open relay, queue, signs of a stolen mailbox, refused logins of the last 24 hours, mail sent by the sites (counters only) |
 | Database | MariaDB version, memory settings, accounts without a password, slow query log |
 | DNS | Zones held by BIND (name, primary or secondary), who may use the server as a resolver, zones that anyone may copy, number of secondary servers (never their addresses or keys) |
 | High availability | Plesk high availability and Pacemaker: number of nodes, nodes online, quorum, fencing (never the names of the nodes) |

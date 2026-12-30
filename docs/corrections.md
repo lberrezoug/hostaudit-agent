@@ -28,7 +28,7 @@ a closed connection stops nothing. The audit then starts by itself, once, throug
 | Web server | Hide the version, nginx on every processor |
 | Database | Slow query log, safe writing to the disk, larger temporary tables, without a restart |
 | Updates | Security updates, then the restart when the system asks for it |
-| Plesk | Fail2Ban, automatic updates, greylisting, SPF, DKIM, DMARC, SpamAssassin, outgoing limits, encrypted logins, mail log retention |
+| Plesk | Fail2Ban, automatic updates, greylisting, SPF, DKIM, DMARC, SpamAssassin, outgoing limits, encrypted logins, old login methods of Dovecot and Postfix, mail log retention |
 | Sites, with Plesk | Let's Encrypt certificate in place of an expired, expiring or self-signed one, HTTP sent to HTTPS, PHP settings of Performance Booster, version of PHP hidden, protection headers |
 | WordPress, with Plesk | Update of WordPress, update of its plugins and themes, through WP Toolkit |
 | WordPress, without a panel | `wp-config.php`: errors hidden, code editor blocked, security updates on, rights of the file. A public `debug.log` is put aside |

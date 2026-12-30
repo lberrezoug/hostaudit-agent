@@ -52,7 +52,11 @@ c mail-spf $P bin mailserver --info spf
 c greylisting $P bin grey_listing --info-server
 c spamassassin $P bin spamassassin --info-server
 c mail-queue postqueue -j
-c postfix-tls postconf smtpd_tls_protocols smtpd_tls_auth_only
+c postfix-tls postconf smtpd_tls_protocols smtpd_tls_auth_only smtpd_tls_security_level smtpd_sasl_auth_enable smtpd_sasl_type
+c postfix-services postconf -P '*/inet/smtpd_sasl_auth_enable' '*/inet/smtpd_tls_auth_only' '*/inet/smtpd_tls_security_level' '*/inet/smtpd_tls_wrappermode'
+c dovecot-allow-cleartext doveconf -h auth_allow_cleartext
+c dovecot-disable-plaintext doveconf -h disable_plaintext_auth
+c mail-storage $P db -Ne "select count(*), coalesce(sum(a.type = 'crypt'), 0), coalesce(sum(a.type = 'sym'), 0), coalesce(sum(a.type = 'plain'), 0) from mail m join accounts a on a.id = m.account_id"
 c dovecot-config doveconf -n
 c doveconf-auth doveconf auth_mechanisms
 c postconf-helo postconf smtp_helo_name smtp_bind_address myhostname
