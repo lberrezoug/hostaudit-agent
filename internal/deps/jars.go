@@ -18,8 +18,9 @@ const (
 	maxNestedJar = 64 << 20 // a compressed archive inside another one is held in memory
 	maxPom       = 64 << 10
 	maxJars      = 5000
-	// JarBudget is what may be read of the archives of all the applications of a server.
-	JarBudget = 2 << 30
+	maxJarIndex  = 16 << 20 // each entry of the index of an archive costs several times its size in memory
+	// JarBudget is what may be read of the archives of one application.
+	JarBudget = 512 << 20
 )
 
 var (
@@ -58,6 +59,7 @@ var jarGroups = []struct{ start, group, folder string }{
 var springCore = regexp.MustCompile(`^spring-(aop|aspects|beans|context|context-support|core|expression|jcl|jdbc|jms|messaging|orm|oxm|r2dbc|test|tx|web|webflux|webmvc|websocket)$`)
 
 type jarReader struct {
+	ctx  context.Context
 	c    *collector
 	left *int64
 	jars int
@@ -71,20 +73,24 @@ func ReadJars(ctx context.Context, fsys fs.FS, files []string, left *int64) Resu
 	if len(files) == 0 {
 		return failed(eco, StatusMissing)
 	}
-	r := &jarReader{c: newCollector(eco), left: left}
+	r := &jarReader{ctx: ctx, c: newCollector(eco), left: left}
 	r.c.hashAll = true
 	for _, name := range files {
-		if ctx.Err() != nil || *left <= 0 || r.jars > maxJars || r.c.count > MaxPackages {
+		if r.full() {
 			return failed(eco, StatusTooLarge)
 		}
 		if err := r.file(fsys, name); err != nil {
 			r.c.r.Invalid++
 		}
 	}
-	if *left <= 0 || r.jars > maxJars || r.c.count > MaxPackages {
+	if r.full() {
 		return failed(eco, StatusTooLarge)
 	}
 	return r.c.result()
+}
+
+func (r *jarReader) full() bool {
+	return r.ctx.Err() != nil || *r.left <= 0 || r.jars > maxJars || r.c.count > MaxPackages
 }
 
 func (r *jarReader) file(fsys fs.FS, name string) error {
@@ -108,30 +114,43 @@ func (r *jarReader) file(fsys fs.FS, name string) error {
 	return r.jar(at, info.Size(), path.Base(name), false)
 }
 
-// metered counts all that is read, for all the archives together.
+// metered counts all that is read, for all the archives together, and how much of it is the index of this one.
 type metered struct {
-	r    io.ReaderAt
-	left *int64
+	r     io.ReaderAt
+	left  *int64
+	index int64 // room left for the index; negative once it is read
 }
 
-func (m metered) ReadAt(p []byte, off int64) (int, error) {
+func (m *metered) ReadAt(p []byte, off int64) (int, error) {
 	if *m.left -= int64(len(p)); *m.left < 0 {
 		return 0, errors.New("archive: too much to read")
+	}
+	if m.index >= 0 {
+		if m.index -= int64(len(p)); m.index < 0 {
+			m.index = 0
+			return 0, errors.New("archive: index too large")
+		}
 	}
 	return m.r.ReadAt(p, off)
 }
 
+func openZip(at io.ReaderAt, size int64, left *int64) (*zip.Reader, error) {
+	m := &metered{r: at, left: left, index: maxJarIndex}
+	z, err := zip.NewReader(m, size)
+	m.index = -1
+	return z, err
+}
+
 func (r *jarReader) jar(at io.ReaderAt, size int64, name string, inside bool) error {
 	r.jars++
-	m := metered{at, r.left}
-	z, err := zip.NewReader(m, size)
+	z, err := openZip(at, size, r.left)
 	if err != nil {
 		return err
 	}
 	base := strings.TrimSuffix(name, ".jar")
 	told, holds := false, false
 	for _, f := range z.File {
-		if r.c.count > MaxPackages || r.jars > maxJars || *r.left <= 0 {
+		if r.full() {
 			return nil // said by the caller
 		}
 		switch {
@@ -151,7 +170,7 @@ func (r *jarReader) jar(at io.ReaderAt, size int64, name string, inside bool) er
 			holds = true
 		case !inside && innerJar.MatchString(f.Name):
 			holds = true
-			if err := r.nested(m, size, f); err != nil {
+			if err := r.nested(at, size, f); err != nil {
 				r.c.r.Invalid++
 			}
 		case !inside && f.Name == "META-INF/MANIFEST.MF":
@@ -226,7 +245,11 @@ func (r *jarReader) nested(at io.ReaderAt, size int64, f *zip.File) error {
 func classPath(manifest []byte) []string {
 	text := strings.NewReplacer("\r\n ", "", "\n ", "").Replace(string(manifest))
 	for _, l := range strings.Split(text, "\n") {
-		if v, ok := strings.CutPrefix(strings.TrimSuffix(l, "\r"), "Class-Path:"); ok {
+		l = strings.TrimSuffix(l, "\r")
+		if l == "" {
+			break // what follows is about single files
+		}
+		if name, v, ok := strings.Cut(l, ":"); ok && strings.EqualFold(name, "Class-Path") {
 			return strings.Fields(v)
 		}
 	}
@@ -249,7 +272,7 @@ func ClassPath(fsys fs.FS, name string, left *int64) []string {
 	if err != nil || !ok {
 		return nil
 	}
-	z, err := zip.NewReader(metered{at, left}, info.Size())
+	z, err := openZip(at, info.Size(), left)
 	if err != nil {
 		return nil
 	}

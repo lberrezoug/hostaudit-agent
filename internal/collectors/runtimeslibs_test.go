@@ -3,10 +3,12 @@ package collectors
 import (
 	"archive/zip"
 	"bytes"
+	"fmt"
 	"io/fs"
 	"os"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/fstest"
 
@@ -77,7 +79,21 @@ func TestLibrariesOfJava(t *testing.T) {
 	m.file("srv/a/lib/x-1.jar", library("x", "x", "1"))
 	m.file("srv/a/lib/y-1.jar", library("y", "y", "1"))
 	m.file("usr/share/java/sys-1.jar", library("sys", "sys", "1"))
-	names := []string{"dz:app", "x:x", "y:y", "sys:sys"}
+	// The libraries of an editor, which the system does not correct; each names the next one.
+	named := func(group, to string) string {
+		var b bytes.Buffer
+		z := zip.NewWriter(&b)
+		for name, body := range map[string]string{"META-INF/MANIFEST.MF": "class-path: " + to + "\n", "META-INF/maven/" + group + "/" + group + "/pom.properties": "groupId=" + group + "\nartifactId=" + group + "\nversion=1\n"} {
+			w, _ := z.Create(name)
+			_, _ = w.Write([]byte(body))
+		}
+		_ = z.Close()
+		return b.String()
+	}
+	m.file("usr/share/vendor/lib/v-1.jar", named("v", "w-1.jar gone.jar"))
+	m.file("usr/share/vendor/lib/w-1.jar", named("w", "../z-1.jar v-1.jar"))
+	m.file("usr/share/vendor/z-1.jar", library("z", "z", "1"))
+	names := []string{"dz:app", "x:x", "y:y", "sys:sys", "v:v", "w:w", "z:z"}
 	for i, c := range []struct {
 		args    string
 		want    []string
@@ -86,7 +102,10 @@ func TestLibrariesOfJava(t *testing.T) {
 		{"java -cp app.jar:lib/*:/usr/share/java/sys-1.jar dz.Main", []string{"dz:app 1", "x:x 1", "y:y 1"}, 0},
 		{"java -Xmx1g --class-path=/srv/a/lib/x-1.jar dz.Main -jar no.jar", []string{"x:x 1"}, 0},
 		{"java -cp ignored.jar -jar app.jar --cp other.jar", []string{"dz:app 1"}, 0},
-		{"java -p lib --add-modules ALL -cp app.jar @more dz.Main", []string{"dz:app 1"}, 1},
+		{"java -p lib --add-modules ALL -cp app.jar @more dz.Main", []string{"dz:app 1", "x:x 1", "y:y 1"}, 1},
+		{"java -cp lib/x-1.jar -cp lib/y-1.jar dz.Main", []string{"y:y 1"}, 0},
+		{"java --unknown -jar app.jar", []string{"dz:app 1"}, 1},
+		{"java -jar /usr/share/vendor/lib/v-1.jar", []string{"v:v 1", "w:w 1", "z:z 1"}, 0},
 		{"java -cp app.jar:gone.jar dz.Main", []string{"dz:app 1"}, 1},
 	} {
 		m := &machine{fs: m.fs, inode: 100 * (i + 1)}
@@ -160,5 +179,104 @@ func TestCompiledPrograms(t *testing.T) {
 	}
 	if apps["two"]["account"] != "root" {
 		t.Errorf("%v", apps["two"])
+	}
+}
+
+// owned gives a file or folder of the tests an owner and rights.
+func owned(f *fstest.MapFile, uid, gid uint32, mode fs.FileMode) *fstest.MapFile {
+	f.Sys, f.Mode = &syscall.Stat_t{Uid: uid, Gid: gid}, f.Mode.Type()|mode
+	return f
+}
+
+func TestOnlyWhatTheAccountMayRead(t *testing.T) {
+	m := newMachine()
+	secret := library("b", "secret", "1")
+	m.file("srv/a/app.jar", library("dz", "app", "1"))
+	m.fs["srv/b"] = owned(&fstest.MapFile{Mode: fs.ModeDir}, 1001, 1001, 0o750)
+	m.fs["srv/b/open-1.jar"] = owned(&fstest.MapFile{Data: []byte(secret)}, 1001, 1001, 0o644)
+	m.fs["srv/c-1.jar"] = owned(&fstest.MapFile{Data: []byte(secret)}, 1001, 1001, 0o600)
+	m.run(10, 1, 1000, "a.service", "/opt/java/bin/java", "/srv/a", []string{"java", "-cp", "app.jar:/srv/b/open-1.jar:/srv/b/*:/srv/c-1.jar", "dz.Main"}, "0100007F:1F90")
+	m.file("srv/a/x/conf/server.xml", `<Host appBase="/srv/b"/>`)
+	m.run(11, 1, 1000, "t.service", "/opt/java/bin/java", "/", []string{"java", "-Dcatalina.home=/srv/a/x", "-Dcatalina.base=/srv/a/x"}, "0100007F:1F91")
+	_, apps, err := m.collect(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := listed(t, apps["a"], "dz:app"); !slices.Equal(got, []string{"dz:app 1"}) || apps["a"]["deps"].(map[string]any)["invalid"] != 3 {
+		t.Errorf("%v", apps["a"]["deps"])
+	}
+	if d := apps["t"]["deps"].(map[string]any); len(d["packages"].([]any)) != 0 || d["invalid"] == 0 {
+		t.Errorf("%v", d)
+	}
+
+	for _, c := range []struct {
+		who  account
+		file *fstest.MapFile
+		want bool
+	}{
+		{account{uid: 1000}, owned(&fstest.MapFile{}, 1000, 5, 0o400), true},
+		{account{uid: 1000}, owned(&fstest.MapFile{}, 1000, 5, 0o044), false}, // its owner is refused, whatever the others may
+		{account{uid: 1000, groups: []int{7, 5}}, owned(&fstest.MapFile{}, 1, 5, 0o040), true},
+		{account{uid: 1000}, owned(&fstest.MapFile{}, 1, 5, 0o040), false},
+		{account{uid: -1}, owned(&fstest.MapFile{}, 1, 5, 0o770), false},
+		{account{uid: 0}, owned(&fstest.MapFile{}, 1, 5, 0), true},
+	} {
+		if got := c.who.reads(fstest.MapFS{"x": c.file}, "x"); got != c.want {
+			t.Errorf("%+v %v: %v", c.who, c.file.Mode, got)
+		}
+	}
+}
+
+func TestTooMuchForTomcatIsSaid(t *testing.T) {
+	m := newMachine()
+	big := "<!--" + strings.Repeat("x", maxManifest-20) + "-->"
+	for i := range 20 {
+		m.file(fmt.Sprintf("opt/t/conf/Catalina/h/%d.xml", i), big)
+	}
+	for i := range maxLibraries + 1 {
+		m.fs[fmt.Sprintf("opt/t/webapps/a/WEB-INF/lib/%d-1.jar", i)] = &fstest.MapFile{}
+	}
+	m.file("opt/t/conf/server.xml", `<Host appBase="${apps}"/><Host appBase=apps/>`)
+	m.run(10, 1, 1000, "t.service", "/opt/java/bin/java", "/", []string{"java", "-Dcatalina.home=/opt/t", "-Dcatalina.base=/opt/t"}, "0100007F:1F91")
+	_, apps, _ := m.collect(t, nil)
+	d := apps["t"]["deps"].(map[string]any)
+	// The folder that is too full, the two settings, the files past the room, the version of Tomcat.
+	if n, _ := d["invalid"].(int); d["status"] != "ok" || n < 12 {
+		t.Errorf("%v", d)
+	}
+}
+
+func TestProgramsPastTheLimitAreSaid(t *testing.T) {
+	m := newMachine()
+	for i := range maxPrograms + 1 {
+		m.file(fmt.Sprintf("tmp/x/%d", i), "\x7fELF")
+		m.run(1000+i, 1, 1000, "", fmt.Sprintf("/tmp/x/%d", i), "/", []string{"x"})
+	}
+	m.run(9, 1, 1000, "a.service", "/usr/bin/ruby3.1", "/srv/a", []string{"ruby"}, "00000000:0BB8")
+	f, _, err := m.collect(t, nil)
+	if err == nil || f["complete"] != false {
+		t.Errorf("%v %v", f["complete"], err)
+	}
+}
+
+func TestReplacedProgram(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Skip(err)
+	}
+	program, err := os.ReadFile(self)
+	if err != nil {
+		t.Skip(err)
+	}
+	m := newMachine()
+	m.file("opt/shop/shop", string(program))
+	m.run(10, 1, 1000, "shop.service", "/opt/shop/shop (deleted)", "/", []string{"shop"}, "00000000:0BB8")
+	_, apps, err := m.collect(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shop := apps["shop"]
+	if shop["language"] != "go" || shop["version"] != nil || shop["deps"].(map[string]any)["status"] != "unreadable" {
+		t.Errorf("%v", shop)
 	}
 }

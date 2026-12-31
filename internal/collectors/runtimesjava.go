@@ -54,7 +54,7 @@ func (r *runtimeReader) java(a *runApp, f map[string]any) {
 					f["framework_from"] = map[bool]string{true: "system", false: "other"}[own && place]
 				}
 			}
-			r.budget.put(f, a.dir, r.tomcatLibraries(home, firstNonEmpty(p.property("catalina.base"), home), f))
+			r.budget.put(f, a.dir, r.tomcatLibraries(p.who, home, firstNonEmpty(p.property("catalina.base"), home), f))
 			f["open_pages"] = r.tomcatManager(a)
 			return
 		}

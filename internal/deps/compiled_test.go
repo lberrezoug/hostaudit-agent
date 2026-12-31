@@ -64,7 +64,8 @@ func packed(s string) []byte {
 }
 
 func readProgram(b []byte) Compiled {
-	return ReadCompiled(fstest.MapFS{"opt/app": {Data: b, Mode: 0o755}}, "opt/app")
+	left := int64(ProgramBudget)
+	return ReadCompiled(context.Background(), fstest.MapFS{"opt/app": {Data: b, Mode: 0o755}}, "opt/app", &left)
 }
 
 func has(r Result, name, version string) bool {
@@ -84,7 +85,7 @@ func TestGoProgramTellsItsPackages(t *testing.T) {
 	if !has(c.Deps, "stdlib", "1.23.4") || !has(c.Deps, "github.com/gin-gonic/gin", "v1.7.0") || !has(c.Deps, "example.org/new", "v1.2.0") || len(c.Deps.Packages) != 4 {
 		t.Errorf("packages: %+v", c.Deps.Packages)
 	}
-	if want := []string{"crypto/tls", "golang.org/x/crypto/bcrypt", "net/http"}; !slices.Equal(c.Linked, want) {
+	if want := []string{"crypto/tls", "golang.org/x/crypto/bcrypt", "net/http", "slices"}; !slices.Equal(c.Linked, want) {
 		t.Errorf("linked %v, want %v", c.Linked, want)
 	}
 }

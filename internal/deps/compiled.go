@@ -3,6 +3,7 @@ package deps
 import (
 	"bytes"
 	"compress/zlib"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -27,9 +28,11 @@ const (
 	maxBuildInfo = 4 << 20
 	maxDepList   = 8 << 20
 	maxFuncNames = 128 << 20 // read by pieces, never held
-	maxRustText  = 64 << 20  // read by pieces, never held
-	scanPiece    = 1 << 20
-	maxLinked    = 500
+	maxRustText  = 8 << 20   // read by pieces, never held
+	// ProgramBudget is what may be looked through for all the programs of a server.
+	ProgramBudget = 2 << 30
+	scanPiece     = 1 << 20
+	maxLinked     = 500
 )
 
 var (
@@ -40,10 +43,10 @@ var (
 	rustComment = regexp.MustCompile(`rustc version (\d{1,2}\.\d{1,3}\.\d{1,3})`)
 	rustPath    = regexp.MustCompile(`/rustc/[0-9a-f]{40}/`)
 	// First folder of the packages of Go itself.
-	goOwn = map[string]bool{"archive": true, "bufio": true, "bytes": true, "compress": true, "container": true, "context": true, "crypto": true, "database": true,
-		"debug": true, "encoding": true, "errors": true, "expvar": true, "flag": true, "fmt": true, "go": true, "hash": true, "html": true, "image": true, "index": true,
-		"io": true, "log": true, "math": true, "mime": true, "net": true, "os": true, "path": true, "plugin": true, "reflect": true, "regexp": true, "runtime": true,
-		"sort": true, "strconv": true, "strings": true, "sync": true, "syscall": true, "testing": true, "text": true, "time": true, "unicode": true}
+	goOwn = map[string]bool{"archive": true, "bufio": true, "bytes": true, "cmp": true, "compress": true, "container": true, "context": true, "crypto": true, "database": true,
+		"debug": true, "embed": true, "encoding": true, "errors": true, "expvar": true, "flag": true, "fmt": true, "go": true, "hash": true, "html": true, "image": true, "index": true,
+		"io": true, "iter": true, "log": true, "maps": true, "math": true, "mime": true, "net": true, "os": true, "path": true, "plugin": true, "reflect": true, "regexp": true, "runtime": true,
+		"slices": true, "sort": true, "strconv": true, "structs": true, "strings": true, "sync": true, "syscall": true, "testing": true, "text": true, "time": true, "unicode": true, "unique": true, "weak": true}
 )
 
 // Compiled is what a program compiled from Go or Rust tells about itself.
@@ -56,8 +59,15 @@ type Compiled struct {
 	Linked []string
 }
 
-// ReadCompiled reads a program; nothing is run.
-func ReadCompiled(fsys fs.FS, name string) Compiled {
+// Replaced tells of a program whose file was changed since it was started: what
+// runs is known by the new file, but not what it is made of.
+func (c Compiled) Replaced() Compiled {
+	return Compiled{Language: c.Language, Deps: failed(c.Deps.Ecosystem, StatusUnreadable)}
+}
+
+// ReadCompiled reads a program for a 64-bit little-endian machine; nothing is run.
+// left is what may still be looked through; at 0, a program may have been missed.
+func ReadCompiled(ctx context.Context, fsys fs.FS, name string, left *int64) Compiled {
 	real, err := safefs.Resolve(fsys, name)
 	if err != nil {
 		return Compiled{}
@@ -67,15 +77,35 @@ func ReadCompiled(fsys fs.FS, name string) Compiled {
 		return Compiled{}
 	}
 	defer file.Close() // #nosec G104 -- read only
-	at, ok := file.(io.ReaderAt)
+	in, ok := file.(io.ReaderAt)
 	if !ok {
 		return Compiled{}
 	}
+	at := &limited{ctx, in, left}
 	parts := elfSections(at)
 	if s, found := parts[".go.buildinfo"]; found {
 		return goProgram(at, parts, s)
 	}
 	return rustProgram(at, parts)
+}
+
+// limited stops the reading with the time or the budget.
+type limited struct {
+	ctx  context.Context
+	r    io.ReaderAt
+	left *int64
+}
+
+func (l *limited) ReadAt(p []byte, off int64) (int, error) {
+	if err := l.ctx.Err(); err != nil {
+		*l.left = 0
+		return 0, err
+	}
+	if *l.left -= int64(len(p)); *l.left <= 0 {
+		*l.left = 0
+		return 0, errTooMany
+	}
+	return l.r.ReadAt(p, off)
 }
 
 type section struct{ off, size int64 }
@@ -229,7 +259,10 @@ func scan(at io.ReaderAt, s section, max, overlap int64, fn func([]byte) (more b
 		if err != nil && !errors.Is(err, io.EOF) {
 			return false
 		}
-		if n == 0 || !fn(buf[:n]) {
+		if int64(n) != min(int64(len(buf)), s.size-done) {
+			return false // the file is shorter than it says
+		}
+		if !fn(buf[:n]) {
 			break
 		}
 	}

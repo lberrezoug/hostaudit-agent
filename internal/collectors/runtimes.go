@@ -78,6 +78,7 @@ type runProc struct {
 	ports            []listener
 	sockets          []string
 	made             *deps.Compiled // Go and Rust only
+	who              account
 }
 
 // runApp is one application: the programs of one language that run in one folder.
@@ -106,7 +107,7 @@ func (Runtimes) Collect(ctx context.Context, d collect.Deps) (map[string]any, er
 		apps, complete = apps[:maxRuntimeApps], false
 	}
 	allSites := linkSites(d.FS, apps)
-	r := &runtimeReader{allSites: allSites && !fronted, ctx: ctx, d: d, accounts: accountNames(d.FS), budget: packageBudget{used: map[string]int{}}, jars: deps.JarBudget}
+	r := &runtimeReader{allSites: allSites && !fronted, ctx: ctx, d: d, accounts: accountNames(d.FS), budget: packageBudget{used: map[string]int{}}}
 	list := []any{}
 	for _, a := range apps {
 		if ctx.Err() != nil {
@@ -137,7 +138,7 @@ func runningPrograms(ctx context.Context, fsys fs.FS) (procs []*runProc, boxed i
 	}
 	complete = true
 	room := maxCommands
-	compiled := map[string]*deps.Compiled{}
+	compiled := &programs{ctx: ctx, fsys: fsys, known: map[string]*deps.Compiled{}, left: deps.ProgramBudget}
 	for _, e := range entries {
 		if ctx.Err() != nil {
 			complete = false
@@ -162,9 +163,16 @@ func runningPrograms(ctx context.Context, fsys fs.FS) (procs []*runProc, boxed i
 		}
 		unit, inside := unitOf(fsys, dir+"/cgroup")
 		var made *deps.Compiled
-		if lang == "" && !inside && !replaced && pid != ownPID {
-			if made = compiledProgram(fsys, strings.TrimPrefix(exe, "/"), compiled); made != nil {
+		if lang == "" && !inside && pid != ownPID {
+			var looked bool
+			made, looked = compiled.look(strings.TrimPrefix(exe, "/"), accountOf(fsys, dir+"/status"))
+			complete = complete && looked
+			if made != nil {
 				lang = made.Language
+				if replaced {
+					old := made.Replaced()
+					made = &old
+				}
 			}
 		}
 		if lang == "" {
@@ -187,9 +195,9 @@ func runningPrograms(ctx context.Context, fsys fs.FS) (procs []*runProc, boxed i
 			complete = false
 			break
 		}
-		p := &runProc{pid: pid, lang: lang, unit: unit, made: made, uid: uidOf(fsys, dir+"/status"), parent: parentOf(fsys, dir+"/status"),
+		p := &runProc{pid: pid, lang: lang, unit: unit, made: made, who: accountOf(fsys, dir+"/status"), uid: uidOf(fsys, dir+"/status"), parent: parentOf(fsys, dir+"/status"),
 			args: strings.Split(strings.TrimRight(string(cmd), "\x00"), "\x00")}
-		if !replaced {
+		if !replaced || made != nil {
 			p.exe = strings.TrimPrefix(exe, "/")
 		}
 		if cwd, err := fs.ReadLink(fsys, dir+"/cwd"); err == nil && !strings.HasSuffix(cwd, " (deleted)") {
@@ -237,19 +245,38 @@ var ownPID = os.Getpid()
 
 const maxPrograms = 500 // different programs looked into
 
-// compiledProgram recognises a program made from Go or Rust that does not come with the system.
-func compiledProgram(fsys fs.FS, exe string, known map[string]*deps.Compiled) *deps.Compiled {
+// programs recognises those made from Go or Rust that do not come with the system.
+type programs struct {
+	ctx   context.Context
+	fsys  fs.FS
+	known map[string]*deps.Compiled
+	left  int64
+}
+
+// look reads a program once; looked is false when it could not be, and may be one of them.
+func (c *programs) look(exe string, who account) (made *deps.Compiled, looked bool) {
 	if exe == "" || systemTools.MatchString(exe) {
-		return nil
+		return nil, true
 	}
-	made, seen := known[exe]
-	if !seen && len(known) < maxPrograms {
-		if c := deps.ReadCompiled(fsys, exe); c.Language != "" {
-			made = &c
-		}
-		known[exe] = made
+	if made, seen := c.known[exe]; seen {
+		return made, true
 	}
-	return made
+	if len(c.known) >= maxPrograms || c.left <= 0 {
+		return nil, false
+	}
+	if _, err := fs.Lstat(c.fsys, exe); err != nil {
+		return nil, true // gone, or not a file of the server
+	}
+	if !who.reads(c.fsys, exe) {
+		return nil, false
+	}
+	if p := deps.ReadCompiled(c.ctx, c.fsys, exe, &c.left); p.Language != "" {
+		made = &p
+	} else if c.left <= 0 {
+		return nil, false
+	}
+	c.known[exe] = made
+	return made, true
 }
 
 func languageOf(program string) string {
@@ -368,7 +395,7 @@ func groupPrograms(ctx context.Context, fsys fs.FS, procs []*runProc) (apps []*r
 		}
 		dir, sure := appFolder(fsys, p, script)
 		serves := len(p.ports)+len(p.sockets) > 0
-		if !sure && (!serves || (script != "" && systemTools.MatchString(script))) {
+		if !sure && (!serves || (script != "" && p.lang != "java" && systemTools.MatchString(script))) {
 			continue // a tool of the system, or a task that serves nothing
 		}
 		key := p.lang + "|" + dir
@@ -497,9 +524,8 @@ type runtimeReader struct {
 	budget   packageBudget
 	packages []installed
 	listed   bool
-	unlisted bool  // the packages of the system could not be read
-	allSites bool  // every way from a website to an application is known
-	jars     int64 // bytes that may still be read of the archives of Java
+	unlisted bool // the packages of the system could not be read
+	allSites bool // every way from a website to an application is known
 }
 
 func (r *runtimeReader) facts(a *runApp) map[string]any {

@@ -127,3 +127,17 @@ func TestGems(t *testing.T) {
 		t.Error(s)
 	}
 }
+
+func TestIndexOfAnArchiveIsBounded(t *testing.T) {
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for range maxJarIndex/46 + 1 {
+		_, _ = z.CreateHeader(&zip.FileHeader{Name: "a"})
+	}
+	_ = z.Close()
+	left := int64(JarBudget)
+	r := ReadJars(context.Background(), fstest.MapFS{"a-1.jar": {Data: b.Bytes()}}, []string{"a-1.jar"}, &left)
+	if r.Invalid != 1 || len(r.Packages) != 0 || JarBudget-left > maxJarIndex+1<<20 {
+		t.Errorf("%+v, read %d", r, JarBudget-left)
+	}
+}

@@ -34,11 +34,12 @@ func ReadGems(fsys fs.FS, dir string, folders []string) Result {
 	var gems []gem
 	c := newCollector(eco)
 	c.hashAll = true
-	part, public := "", false
+	part, public, valid := "", false, false
 	for _, l := range strings.Split(string(lock), "\n") {
 		l = strings.TrimSuffix(l, "\r")
 		if l != "" && l[0] != ' ' {
 			part, public = l, false
+			valid = valid || l == "GEM"
 			continue
 		}
 		if from, ok := strings.CutPrefix(l, "  remote: "); ok {
@@ -59,7 +60,7 @@ func ReadGems(fsys fs.FS, dir string, folders []string) Result {
 		version, _, _ := strings.Cut(m[2], "-") // "1.15.4-x86_64-linux": what follows is the machine
 		gems = append(gems, gem{m[1], version, m[1] + "-" + m[2]})
 	}
-	if c.count == 0 {
+	if c.count == 0 && !valid {
 		return failed(eco, StatusInvalid)
 	}
 	missing := func(g gem) bool { return !present[g.full] && !present[g.name+"-"+g.version] }
