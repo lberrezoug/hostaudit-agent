@@ -40,6 +40,7 @@ type shelf struct {
 	files  []string
 	seen   map[string]bool // files and folders already met
 	left   int64           // bytes that may still be read of the archives
+	start  int64           // the same, at first
 	room   int             // bytes that may still be read of the settings
 	tries  int             // names looked for
 	missed int             // what is there and could not be read
@@ -47,7 +48,8 @@ type shelf struct {
 }
 
 func (r *runtimeReader) shelf() *shelf {
-	return &shelf{r: r, seen: map[string]bool{}, left: min(deps.JarBudget, r.jars), room: maxSettings}
+	room := min(deps.JarBudget, max(r.jars, 0))
+	return &shelf{r: r, seen: map[string]bool{}, left: room, start: room, room: maxSettings}
 }
 
 func (s *shelf) stop() bool {
@@ -145,10 +147,9 @@ func (s *shelf) read() deps.Result {
 	files := slices.DeleteFunc(slices.Clone(s.files), systemJars.MatchString)
 	slices.Sort(files)
 	if len(files) > 0 && !s.stop() {
-		before := s.left
 		out = deps.ReadJars(s.r.ctx, s.r.d.FS, files, &s.left)
-		s.r.jars -= before - s.left
 	}
+	s.r.jars -= s.start - s.left // with what was read to find them
 	if s.stop() {
 		return deps.Result{Status: deps.StatusTooLarge, Ecosystem: "Maven"}
 	}

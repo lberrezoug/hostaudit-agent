@@ -720,7 +720,14 @@ func (r *runtimeReader) node(a *runApp, f map[string]any) {
 	dev := a.commandIs(nodeDev) || slices.ContainsFunc(a.procs, (*runProc).inspected)
 	f["dev_server"] = dev
 	framework := ""
-	if !a.mayRead(r.d.FS, "package.json", "node_modules", "node_modules/.package-lock.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock") {
+	used := []string{"package.json", "node_modules"}
+	for _, lock := range []string{"node_modules/.package-lock.json", "package-lock.json", "npm-shrinkwrap.json", "node_modules/.pnpm", "yarn.lock"} { // the first one is read
+		if _, err := fs.Lstat(r.d.FS, path.Join(a.dir, lock)); a.dir != "" && err == nil {
+			used = append(used, lock)
+			break
+		}
+	}
+	if !a.mayRead(r.d.FS, used...) {
 		f["deps"] = deps.Result{Status: deps.StatusUnreadable, Ecosystem: "npm"}.Facts()
 	} else if a.dir != "" {
 		var pack struct{ Dependencies map[string]json.RawMessage }

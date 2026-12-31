@@ -73,12 +73,15 @@ func (r *runtimeReader) java(a *runApp, f map[string]any) {
 
 // readsOwn tells whether the account may read the archives its program was started with.
 func (p *runProc) readsOwn(fsys fs.FS) bool {
-	names := []string{p.script(fsys)}
+	var names []string
+	if script := p.script(fsys); strings.HasSuffix(script, ".jar") { // another file is only an argument
+		names = append(names, script)
+	}
 	if home := firstNonEmpty(p.property("catalina.home"), p.property("catalina.base")); home != "" {
 		names = append(names, home+"/lib/catalina.jar")
 	}
 	for _, name := range names {
-		if real, err := safefs.Resolve(fsys, name); name != "" && err == nil && !p.who.reads(fsys, real) {
+		if real, err := safefs.Resolve(fsys, name); err == nil && !p.who.reads(fsys, real) {
 			return false
 		}
 	}

@@ -226,6 +226,26 @@ func TestOnlyWhatTheAccountMayRead(t *testing.T) {
 		t.Errorf("%v", s)
 	}
 
+	// A file that serves nothing here does not make the rest unknown.
+	m = newMachine()
+	m.file("srv/n/package.json", `{"dependencies":{"express":"4"}}`)
+	m.file("srv/n/node_modules/.package-lock.json", `{"lockfileVersion":3,"packages":{}}`)
+	m.fs["srv/n/yarn.lock"] = owned(&fstest.MapFile{}, 0, 0, 0o600)
+	m.fs["etc/app.conf"] = owned(&fstest.MapFile{}, 0, 0, 0o600)
+	m.file("srv/j/lib/x-1.jar", library("x", "x", "1"))
+	m.run(10, 1, 1000, "n.service", "/usr/bin/node", "/srv/n", []string{"node", "a.js"}, "0100007F:1F90")
+	m.run(11, 1, 1000, "j.service", "/opt/java/bin/java", "/srv/j", []string{"java", "-cp", "lib/*", "dz.Main", "/etc/app.conf"}, "0100007F:1F91")
+	_, apps, err = m.collect(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := apps["n"]; n["framework"] != "express" || n["deps"].(map[string]any)["status"] != "ok" {
+		t.Errorf("%v", n)
+	}
+	if got := listed(t, apps["j"], "x:x"); !slices.Equal(got, []string{"x:x 1"}) || apps["j"]["deps"].(map[string]any)["invalid"] != 0 {
+		t.Errorf("%v", apps["j"])
+	}
+
 	for _, c := range []struct {
 		who  account
 		file *fstest.MapFile
