@@ -30,7 +30,7 @@ var labels = map[string]string{
 	"wordpress":  "WordPress sites",
 	"software":   "installed packages and their versions",
 	"containers": "Docker containers and proxies",
-	"runtimes":   "Node.js, Python and Java applications that run",
+	"runtimes":   "applications that run (Node.js, Python, Java, Ruby, Go, Rust)",
 	"dns":        "DNS zones",
 	"ha":         "high availability",
 	"logs":       "error logs (counters only)",

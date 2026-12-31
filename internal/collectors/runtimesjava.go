@@ -14,8 +14,7 @@ import (
 	"agent/internal/safefs"
 )
 
-// Java: Tomcat and Spring Boot. Their settings are read in part only: the
-// packages of an application are not compared, and it is said.
+// Java: Tomcat and Spring Boot. Their libraries are read in runtimeslibs.go.
 
 const maxJarRead = 16 << 20 // bytes read of one archive: its index and one small file
 
@@ -32,7 +31,11 @@ var (
 )
 
 func (r *runtimeReader) java(a *runApp, f map[string]any) {
-	f["deps"] = map[string]any{"status": "unsupported", "ecosystem": "Maven"}
+	defer func() {
+		if _, told := f["deps"]; !told {
+			r.budget.put(f, a.dir, r.javaLibraries(a))
+		}
+	}()
 	for _, p := range a.procs {
 		if v := r.javaVersion(p.exe); v != "" {
 			f["version"] = v
@@ -51,6 +54,7 @@ func (r *runtimeReader) java(a *runApp, f map[string]any) {
 					f["framework_from"] = map[bool]string{true: "system", false: "other"}[own && place]
 				}
 			}
+			r.budget.put(f, a.dir, r.tomcatLibraries(home, firstNonEmpty(p.property("catalina.base"), home), f))
 			f["open_pages"] = r.tomcatManager(a)
 			return
 		}

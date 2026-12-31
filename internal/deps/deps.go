@@ -62,7 +62,7 @@ type Package struct {
 // Result is what one lock file tells.
 type Result struct {
 	Status       string
-	Ecosystem    string // OSV ecosystem name: "Packagist", "npm" or "PyPI"
+	Ecosystem    string // OSV ecosystem name: "Packagist", "npm", "PyPI", "Maven", "RubyGems", "Go" or "crates.io"
 	Packages     []Package
 	Private      int   // packages not from the public registry (not named)
 	Invalid      int   // entries whose name or version has an unexpected form

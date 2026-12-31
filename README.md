@@ -69,8 +69,10 @@ The normal traces of the tools it runs, and the measured load, are described in
 | Symfony and other Composer projects | No | Yes |
 | Node.js: version, development mode, account, packages | Yes, except the account | Yes, with Next.js, Nuxt, NestJS, Express, Fastify and Koa |
 | Python: version, Django and Flask debug mode, development server, account, packages | No | Yes |
-| Java: Tomcat (version, Manager left open), Spring Boot (internal pages left open), account | No | Yes, except the packages |
-| Ruby and .NET | No | Version and account only |
+| Java: Tomcat (version, Manager left open), Spring Boot (internal pages left open), account, libraries | No | Yes |
+| Ruby and Go: account, packages | No | Yes |
+| Rust | No | Account; packages when the program lists them |
+| .NET | No | Account only |
 | Docker | Containers: account, privileges, open ports, memory, age of the image; never their content | The same |
 
 When another control panel manages the server (cPanel, DirectAdmin, ISPConfig, HestiaCP, Zimbra), the parts it

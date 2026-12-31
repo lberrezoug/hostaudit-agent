@@ -29,7 +29,7 @@ Zimbra): it writes these settings its own way, and the agent leaves them alone.
 | Security | SSH settings and weak algorithms, firewall, Fail2ban, extra root accounts, recent SSH keys, suspicious scheduled tasks, ImunifyAV or Imunify360: date and size of the last full scan, schedule, detections (signature, site, log or not; never the path); refused SSH and panel logins and addresses banned by Fail2ban in the last 24 hours (counters only) |
 | Software | names and versions of the installed system packages and which ones come from another repository, so that the platform can compare them with the public lists of vulnerabilities; versions of the main services |
 | Containers | Docker: version, accounts that may control it; for each container: name, Compose project, image and tag, age of the image, state, restarts, memory limit, published ports, and whether it runs as `root`, is privileged or can control Docker. Podman is only recognised. Traefik and Caddy: whether their administration is open, and the names of the sites of Caddy. See below |
-| Programs in Node.js, Python, Java, Ruby and .NET | Without a control panel: name, folder, account, ports, version, framework, development mode, debug mode, public package versions. See below |
+| Programs in Node.js, Python, Java, Ruby, .NET, Go and Rust | Without a control panel: name, folder, account, ports, version, framework, development mode, debug mode, public package versions. See below |
 | Hardening | accounts without password, sudo without password, kernel network and memory settings, SELinux or AppArmor, `/tmp` options, `/etc/ld.so.preload`, programs run or set-user-ID files in temporary folders, persistent logs, auditd (counts and flags only) |
 | Integrity (`--deep`) | altered system packages, web shells, PHP hidden in images or placed in upload, image and style folders of websites |
 | Plesk | version, license, automatic updates, two-factor authentication of administrators, restriction of the panel to some networks (policy and number of networks, never the addresses), ModSecurity, Advisor |
@@ -57,7 +57,7 @@ For each open port, the agent reports the name of the program, its system accoun
 from `/proc`. It never reads their environment, which can hold passwords. It looks at command lines for three
 things only, and reports none of them: the title PHP-FPM gives its own processes, to measure their memory,
 the `artisan` commands of Laravel, to know whether the scheduled tasks and the queue of a site run, and the way
-a program in Node.js, Python, Java, Ruby or .NET was started, to recognise its folder, its framework and a
+a program in Node.js, Python, Java, Ruby, .NET, Go or Rust was started, to recognise its folder, its framework and a
 development tool.
 
 Docker is asked for each field by its name. Its variables, command lines and labels can hold passwords: they are
@@ -83,23 +83,31 @@ folder and their version, read in their header as WordPress does; the files of `
 listed too. Whether a plugin is switched on is kept in the database, which is not read. When a part of them may be kept
 elsewhere, or could not be read, the list is marked as incomplete.
 
-The applications in Node.js, Python, Java, Ruby and .NET are found from the running programs, with or without a
-website in front of them. Programs of the system itself and those of containers are left out. For each application,
+The applications in Node.js, Python, Java, Ruby, .NET, Go and Rust are found from the running programs, with or without a
+website in front of them. A program in Go or Rust is recognised by what its compiler leaves in its file, which is read, never run. Programs of the system itself and those of containers are left out. For each application,
 the agent reports:
 
 - its name, its folder, its systemd service, its account and whether it is `root`, its ports, and the sites of nginx,
   Apache or Caddy that lead to it;
 - the version of the language and of the framework (Next.js, Nuxt, NestJS, Express, Fastify, Koa, Django, Flask,
-  FastAPI, Tomcat, Spring Boot), and whether they come from a package of the system;
+  FastAPI, Tomcat, Spring Boot, Ruby on Rails), and whether they come from a package of the system;
 - whether a development tool runs it (`next dev`, `nodemon`, `runserver`, `flask run`, `--reload`...). `NODE_ENV` is read
   only in the systemd unit of the application and the file of variables it names, and nothing else of them; started any other way, it is reported as unknown;
 - Django and Flask: whether the debug mode answers to visitors;
 - Tomcat: whether the Manager answers to an address other than the server's own. Spring Boot: the internal pages that Actuator
   lists to anyone, by their name; none of them is opened. When such a page answers on the server only and a program whose
   settings are not read (HAProxy, Traefik...) may publish it, this is reported as unknown;
-- the versions of the installed packages, for Node.js (npm, pnpm and Yarn) and Python. Names from PyPI, pnpm and Yarn
-  are sent as SHA-256 digests, because nothing there tells a private package from a public one: the platform recognises
-  the public ones, and the others stay a digest. Java packages are not listed.
+- the versions of the installed packages, except for .NET. Every name is sent as a SHA-256 digest, except the unscoped
+  names of a `package-lock.json`, because nothing tells a private package from a public one: the platform recognises
+  the public ones, and the others stay a digest. They are read from:
+  - Node.js: the files of npm, pnpm and Yarn. Python: the folders of the installed packages;
+  - Java: the archives given on the command line, those inside a Spring Boot or `.war` archive, and those of the
+    applications of Tomcat. A library that does not tell its group is sent with its own name only. Libraries named by the
+    variable `CLASSPATH` or a file of options are not found, and it is reported;
+  - Ruby: `Gemfile.lock`; the gems that are not installed are marked as such;
+  - Go: the list each program holds since Go 1.18, with the version of Go itself, and which packages of Go and of
+    `golang.org/x` are in the program, because a flaw often concerns one of them only;
+  - Rust: only the programs built with [cargo-auditable](https://github.com/rust-secure-code/cargo-auditable).
 
 What cannot be told is reported as unknown.
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/netip"
+	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -24,7 +25,7 @@ import (
 )
 
 // Runtimes lists the applications that run by themselves on a server without a
-// control panel: Node.js, Python, Java, Ruby and .NET. They are found from the
+// control panel: Node.js, Python, Java, Ruby, .NET, Go and Rust. They are found from the
 // running programs, with or without a website in front of them. Their environment
 // is never read: it can hold passwords. Their command lines only serve to recognise
 // the folder, the framework and a development mode, and are never reported.
@@ -76,6 +77,7 @@ type runProc struct {
 	cwd, unit        string
 	ports            []listener
 	sockets          []string
+	made             *deps.Compiled // Go and Rust only
 }
 
 // runApp is one application: the programs of one language that run in one folder.
@@ -104,7 +106,7 @@ func (Runtimes) Collect(ctx context.Context, d collect.Deps) (map[string]any, er
 		apps, complete = apps[:maxRuntimeApps], false
 	}
 	allSites := linkSites(d.FS, apps)
-	r := &runtimeReader{allSites: allSites && !fronted, ctx: ctx, d: d, accounts: accountNames(d.FS), budget: packageBudget{used: map[string]int{}}}
+	r := &runtimeReader{allSites: allSites && !fronted, ctx: ctx, d: d, accounts: accountNames(d.FS), budget: packageBudget{used: map[string]int{}}, jars: deps.JarBudget}
 	list := []any{}
 	for _, a := range apps {
 		if ctx.Err() != nil {
@@ -135,6 +137,7 @@ func runningPrograms(ctx context.Context, fsys fs.FS) (procs []*runProc, boxed i
 	}
 	complete = true
 	room := maxCommands
+	compiled := map[string]*deps.Compiled{}
 	for _, e := range entries {
 		if ctx.Err() != nil {
 			complete = false
@@ -157,10 +160,16 @@ func runningPrograms(ctx context.Context, fsys fs.FS) (procs []*runProc, boxed i
 		if lang == "" && ownDotnet(fsys, strings.TrimPrefix(exe, "/")) {
 			lang = "dotnet"
 		}
+		unit, inside := unitOf(fsys, dir+"/cgroup")
+		var made *deps.Compiled
+		if lang == "" && !inside && !replaced && pid != ownPID {
+			if made = compiledProgram(fsys, strings.TrimPrefix(exe, "/"), compiled); made != nil {
+				lang = made.Language
+			}
+		}
 		if lang == "" {
 			continue
 		}
-		unit, inside := unitOf(fsys, dir+"/cgroup")
 		if inside {
 			boxed++
 			continue
@@ -178,7 +187,7 @@ func runningPrograms(ctx context.Context, fsys fs.FS) (procs []*runProc, boxed i
 			complete = false
 			break
 		}
-		p := &runProc{pid: pid, lang: lang, unit: unit, uid: uidOf(fsys, dir+"/status"), parent: parentOf(fsys, dir+"/status"),
+		p := &runProc{pid: pid, lang: lang, unit: unit, made: made, uid: uidOf(fsys, dir+"/status"), parent: parentOf(fsys, dir+"/status"),
 			args: strings.Split(strings.TrimRight(string(cmd), "\x00"), "\x00")}
 		if !replaced {
 			p.exe = strings.TrimPrefix(exe, "/")
@@ -221,6 +230,26 @@ func ownDotnet(fsys fs.FS, exe string) bool {
 		}
 	}
 	return false
+}
+
+// ownPID is the agent itself, which is written in Go.
+var ownPID = os.Getpid()
+
+const maxPrograms = 500 // different programs looked into
+
+// compiledProgram recognises a program made from Go or Rust that does not come with the system.
+func compiledProgram(fsys fs.FS, exe string, known map[string]*deps.Compiled) *deps.Compiled {
+	if exe == "" || systemTools.MatchString(exe) {
+		return nil
+	}
+	made, seen := known[exe]
+	if !seen && len(known) < maxPrograms {
+		if c := deps.ReadCompiled(fsys, exe); c.Language != "" {
+			made = &c
+		}
+		known[exe] = made
+	}
+	return made
 }
 
 func languageOf(program string) string {
@@ -334,12 +363,18 @@ func groupPrograms(ctx context.Context, fsys fs.FS, procs []*runProc) (apps []*r
 			continue
 		}
 		script := p.script(fsys)
+		if p.made != nil {
+			script = "" // its arguments are not its code
+		}
 		dir, sure := appFolder(fsys, p, script)
 		serves := len(p.ports)+len(p.sockets) > 0
 		if !sure && (!serves || (script != "" && systemTools.MatchString(script))) {
 			continue // a tool of the system, or a task that serves nothing
 		}
 		key := p.lang + "|" + dir
+		if p.made != nil {
+			key += "|" + p.exe // several programs often share one folder
+		}
 		if dir == "" {
 			key += "|" + p.unit
 			if p.unit == "" {
@@ -392,6 +427,13 @@ func appFolder(fsys fs.FS, p *runProc, script string) (dir string, sure bool) {
 				return dir, true
 			}
 		}
+	}
+	if p.made != nil {
+		dir := path.Dir(p.exe)
+		if dir == "." {
+			dir = ""
+		}
+		return dir, p.unit != "" && !managed.MatchString(p.unit)
 	}
 	starts := []string{p.cwd}
 	if script != "" {
@@ -455,8 +497,9 @@ type runtimeReader struct {
 	budget   packageBudget
 	packages []installed
 	listed   bool
-	unlisted bool // the packages of the system could not be read
-	allSites bool // every way from a website to an application is known
+	unlisted bool  // the packages of the system could not be read
+	allSites bool  // every way from a website to an application is known
+	jars     int64 // bytes that may still be read of the archives of Java
 }
 
 func (r *runtimeReader) facts(a *runApp) map[string]any {
@@ -489,6 +532,10 @@ func (r *runtimeReader) facts(a *runApp) map[string]any {
 		r.python(a, f)
 	case "java":
 		r.java(a, f)
+	case "ruby":
+		r.ruby(a, f)
+	case "go", "rust":
+		r.compiled(a, f)
 	}
 	return f
 }
@@ -522,10 +569,18 @@ func (a *runApp) name() (name, unit string) {
 			return p.unit, p.unit // unitOf already refused what identifies a customer
 		}
 	}
-	if base := path.Base(a.dir); a.dir != "" && containerName.MatchString(base) && !privacy.Leaks("name", base) {
+	if base := a.folderName(); a.dir != "" && containerName.MatchString(base) && !privacy.Leaks("name", base) {
 		return base, ""
 	}
 	return a.lang, ""
+}
+
+// folderName is the last part of the folder, or the program itself when it is compiled.
+func (a *runApp) folderName() string {
+	if len(a.procs) > 0 && a.procs[0].made != nil {
+		return path.Base(a.procs[0].exe)
+	}
+	return path.Base(a.dir)
 }
 
 func (a *runApp) ports() []any {
