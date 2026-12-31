@@ -183,6 +183,9 @@ func (r *runtimeReader) visible(a *runApp, page string, shows func(code int, bod
 			found = append(found, shows(res.Code, res.Body)...)
 		}
 	}
+	if len(found) == 0 && known && !r.allSites && r.shownInside(a, page, shows) == yes {
+		return nil, false // hidden on the ways that are known, and there may be others
+	}
 	slices.Sort(found)
 	return slices.Compact(found), known
 }

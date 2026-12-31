@@ -48,8 +48,14 @@ func TestAppAsksOnAPortAndOnASocket(t *testing.T) {
 	if err := os.Symlink(sock, link); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewLocal().App(context.Background(), link, "/"); err != errBadInput {
-		t.Errorf("link followed: %v", err)
+	folder := filepath.Join(t.TempDir(), "d")
+	if err := os.Symlink(filepath.Dir(sock), folder); err != nil {
+		t.Fatal(err)
+	}
+	for _, address := range []string{link, filepath.Join(folder, "a.sock")} {
+		if _, err := NewLocal().App(context.Background(), address, "/"); err != errBadInput {
+			t.Errorf("link followed: %v", err)
+		}
 	}
 	for _, address := range []string{strings.TrimPrefix(s.URL, "http://"), sock} {
 		r, err := NewLocal().App(context.Background(), address, "/?a=b")

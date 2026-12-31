@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -40,7 +41,7 @@ func (l *Local) App(ctx context.Context, address, path string) (Response, error)
 		if !ownAddress(at.Addr()) {
 			return Response{}, errNotLocal
 		}
-	} else if info, err := os.Lstat(address); err != nil || info.Mode().Type() != fs.ModeSocket {
+	} else if !isSocket(address) {
 		return Response{}, errBadInput // a link would lead the question to a service that is not the application
 	}
 	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
@@ -79,6 +80,19 @@ func (l *Local) App(ctx context.Context, address, path string) (Response, error)
 		}
 	}
 	return Response{Code: resp.StatusCode, Header: h, Body: body}, nil
+}
+
+// isSocket refuses a path that goes through a link, but for /var/run, which the system makes.
+func isSocket(address string) bool {
+	info, err := os.Lstat(address)
+	if err != nil || info.Mode().Type() != fs.ModeSocket {
+		return false
+	}
+	if rest, ok := strings.CutPrefix(address, "/var/run/"); ok {
+		address = "/run/" + rest
+	}
+	real, err := filepath.EvalSymlinks(address)
+	return err == nil && real == address
 }
 
 // App answers from Responses, by address + path; a random page is found by address + "*".

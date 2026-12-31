@@ -313,7 +313,7 @@ func (p *runProc) property(name string) string {
 func (p *runProc) command() string { return strings.Join(p.args, " ") }
 
 // pm2 is the manager of Node.js programs, not an application.
-var pm2 = regexp.MustCompile(`^PM2 v[^ ]+: God Daemon|/node_modules/pm2/(lib|bin)/`)
+var pm2 = regexp.MustCompile(`^(PM2 v[^ ]+: God Daemon|\S*node(js)? /\S*/node_modules/pm2/(lib|bin)/)`)
 
 // systemTools is where the packages of the system put their own programs.
 var systemTools = regexp.MustCompile(`^(bin|sbin|lib|lib64|usr/(bin|sbin|lib|lib64|libexec|share))(/|$)`)
@@ -355,6 +355,10 @@ func groupPrograms(ctx context.Context, fsys fs.FS, procs []*runProc) (apps []*r
 		a.procs = append(a.procs, p)
 	}
 	for _, m := range managers {
+		if len(m.ports) > 0 && !slices.ContainsFunc(procs, func(c *runProc) bool { return c.parent == m.pid }) {
+			apps = append(apps, &runApp{lang: m.lang, procs: []*runProc{m}}) // it manages nothing: any program can take this title
+			continue
+		}
 		m.handPorts(apps)
 	}
 	// Those that answer first: they are the ones kept when there are too many.
@@ -493,7 +497,7 @@ func (r *runtimeReader) facts(a *runApp) map[string]any {
 // as root and hands the work to its own workers under another account does not count.
 func (a *runApp) root() bool {
 	return slices.ContainsFunc(a.procs, func(p *runProc) bool {
-		return p.uid == 0 && !slices.ContainsFunc(a.procs, func(c *runProc) bool { return c.parent == p.pid && c.uid > 0 })
+		return p.uid == 0 && !slices.ContainsFunc(a.procs, func(c *runProc) bool { return c.parent == p.pid && c.uid != 0 })
 	})
 }
 

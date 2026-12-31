@@ -427,3 +427,48 @@ func TestDotnetStartedByItsOwnProgram(t *testing.T) {
 		}
 	}
 }
+
+func TestAnArgumentDoesNotHideAnApplication(t *testing.T) {
+	m := newMachine()
+	m.file("srv/a/package.json", "{}")
+	m.run(10, 1, 1000, "", "/usr/bin/node", "/srv/a", []string{"node", "server.js", "--x=/node_modules/pm2/lib/"}, "00000000:0FA3")
+	if _, apps, _ := m.collect(t, nil); apps["a"] == nil {
+		t.Errorf("hidden: %v", apps)
+	}
+	m = newMachine()
+	m.run(10, 1, 1000, "", "/usr/bin/node", "/", []string{"PM2 v1: God Daemon"}, "00000000:0FA3")
+	if f, _, _ := m.collect(t, nil); len(f["list"].([]any)) != 1 {
+		t.Errorf("hidden by its title: %v", f)
+	}
+	for line, want := range map[string]bool{"/opt/node/bin/node /opt/node/lib/node_modules/pm2/lib/Daemon.js": true, "PM2 v7.0.1: God Daemon (/root/.pm2)": true, "node a.js /x/node_modules/pm2/bin/pm2": false} {
+		if pm2.MatchString(line) != want {
+			t.Errorf("%s", line)
+		}
+	}
+}
+
+func TestRootIsNotSaidOfAWorkerThatCouldNotBeRead(t *testing.T) {
+	m := newMachine()
+	m.file("srv/a/app.py", "")
+	m.run(10, 1, 0, "a.service", "/usr/bin/python3.13", "/srv/a", []string{"python3", "app.py"}, "0100007F:1F41")
+	m.run(11, 10, 1000, "a.service", "/usr/bin/python3.13", "/srv/a", []string{"python3", "app.py"})
+	m.file("proc/11/status", "PPid:\t10\n")
+	if _, apps, _ := m.collect(t, nil); apps["a"]["root"] != nil {
+		t.Errorf("%v", apps["a"])
+	}
+}
+
+// The site hides the page; HAProxy, whose settings are not read, may not.
+func TestJavaHiddenByItsSiteOnly(t *testing.T) {
+	for proxy, want := range map[string]string{"/usr/bin/bash": "[]", "/usr/sbin/haproxy": "null"} {
+		m := newMachine()
+		m.file("srv/api/api.jar", jar(t, map[string]string{"META-INF/MANIFEST.MF": "Spring-Boot-Version: 3.2.1\n"}))
+		m.run(10, 1, 1000, "api.service", "/usr/bin/java", "/", []string{"java", "-jar", "/srv/api/api.jar"}, "0100007F:1F9A")
+		m.run(11, 1, 0, "front.service", proxy, "/", []string{"x"}, "00000000:0050")
+		m.file("etc/nginx/nginx.conf", "http { server { listen 80; server_name api.example.test; location / { proxy_pass http://127.0.0.1:8090; } } }")
+		answers := map[string]probe.Response{"api.example.test/actuator": {Code: 403}, "127.0.0.1:8090/actuator": {Code: 200, Body: []byte(`{"_links":{"env":{"href":"x"}}}`)}}
+		if _, apps, _ := m.collect(t, answers); asJSON(t, apps["api"]["open_pages"]) != want {
+			t.Errorf("%s: %v", proxy, apps["api"])
+		}
+	}
+}
