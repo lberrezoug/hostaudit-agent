@@ -165,7 +165,9 @@ func (a *runApp) outside() []string {
 // known is false when nothing answered.
 func (r *runtimeReader) visible(a *runApp, page string, shows func(code int, body []byte) []string) (found []string, known bool) {
 	at := a.outside()
-	known = len(at) == 0 && len(a.sites) == 0 && r.allSites // reached by nobody else
+	if len(at) == 0 && len(a.sites) == 0 {
+		return nil, r.allSites || r.shownInside(a, page, shows) == no // reached by nobody else, or nothing to reach
+	}
 	for _, address := range at[:min(len(at), maxAsked)] {
 		if res, ok := r.ask(address, page); ok {
 			known = true
@@ -183,6 +185,30 @@ func (r *runtimeReader) visible(a *runApp, page string, shows func(code int, bod
 	}
 	slices.Sort(found)
 	return slices.Compact(found), known
+}
+
+type answer int
+
+const (
+	unsaid answer = iota
+	no
+	yes
+)
+
+// shownInside asks an application that only this server can reach, when the settings
+// of a program in front of it are not read: what it shows here, others may see too.
+func (r *runtimeReader) shownInside(a *runApp, page string, shows func(code int, body []byte) []string) answer {
+	out := unsaid
+	at := a.addresses()
+	for _, address := range at[:min(len(at), maxAsked)] {
+		if res, ok := r.ask(address, page); ok {
+			if len(shows(res.Code, res.Body)) > 0 {
+				return yes
+			}
+			out = no
+		}
+	}
+	return out
 }
 
 func pagesFact(found []string, known bool) any {

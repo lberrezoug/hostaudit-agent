@@ -95,7 +95,8 @@ the agent reports:
   only in the systemd unit of the application and the file of variables it names, and nothing else of them; started any other way, it is reported as unknown;
 - Django and Flask: whether the debug mode answers to visitors;
 - Tomcat: whether the Manager answers to an address other than the server's own. Spring Boot: the internal pages that Actuator
-  lists to anyone, by their name; none of them is opened;
+  lists to anyone, by their name; none of them is opened. When such a page answers on the server only and a program whose
+  settings are not read (HAProxy, Traefik...) may publish it, this is reported as unknown;
 - the versions of the installed packages, for Node.js (npm, pnpm and Yarn) and Python. Names from PyPI, pnpm and Yarn
   are sent as SHA-256 digests, because nothing there tells a private package from a public one: the platform recognises
   the public ones, and the others stay a digest. Java packages are not listed.

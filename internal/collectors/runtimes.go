@@ -94,7 +94,7 @@ type servedBy struct {
 func (Runtimes) Collect(ctx context.Context, d collect.Deps) (map[string]any, error) {
 	ctx, done := context.WithTimeout(ctx, runtimesTime)
 	defer done()
-	procs, boxed, complete := runningPrograms(ctx, d.FS)
+	procs, boxed, fronted, complete := runningPrograms(ctx, d.FS)
 	if procs == nil && !complete {
 		return nil, errors.New("running programs could not be listed")
 	}
@@ -104,7 +104,7 @@ func (Runtimes) Collect(ctx context.Context, d collect.Deps) (map[string]any, er
 		apps, complete = apps[:maxRuntimeApps], false
 	}
 	allSites := linkSites(d.FS, apps)
-	r := &runtimeReader{allSites: allSites, ctx: ctx, d: d, accounts: accountNames(d.FS), budget: packageBudget{used: map[string]int{}}}
+	r := &runtimeReader{allSites: allSites && !fronted, ctx: ctx, d: d, accounts: accountNames(d.FS), budget: packageBudget{used: map[string]int{}}}
 	list := []any{}
 	for _, a := range apps {
 		if ctx.Err() != nil {
@@ -121,16 +121,17 @@ func (Runtimes) Collect(ctx context.Context, d collect.Deps) (map[string]any, er
 }
 
 // runningPrograms reads /proc. Those of a container are counted only: their
-// folders are not those of the server.
-func runningPrograms(ctx context.Context, fsys fs.FS) (procs []*runProc, boxed int, complete bool) {
+// folders are not those of the server. fronted: a program whose settings are not
+// read may hand visits to an application.
+func runningPrograms(ctx context.Context, fsys fs.FS) (procs []*runProc, boxed int, fronted, complete bool) {
 	tcp, ok := listenersAt(fsys)
 	if !ok {
-		return nil, 0, false
+		return nil, 0, false, false
 	}
 	sockets := unixListeners(fsys)
 	entries, err := fs.ReadDir(fsys, "proc")
 	if err != nil || len(entries) > maxPortProcs {
-		return nil, 0, false
+		return nil, 0, false, false
 	}
 	complete = true
 	room := maxCommands
@@ -151,7 +152,11 @@ func runningPrograms(ctx context.Context, fsys fs.FS) (procs []*runProc, boxed i
 			continue
 		}
 		exe, replaced := strings.CutSuffix(to, " (deleted)")
+		fronted = fronted || frontProgram.MatchString(path.Base(exe))
 		lang := languageOf(path.Base(exe))
+		if lang == "" && ownDotnet(fsys, strings.TrimPrefix(exe, "/")) {
+			lang = "dotnet"
+		}
 		if lang == "" {
 			continue
 		}
@@ -198,7 +203,24 @@ func runningPrograms(ctx context.Context, fsys fs.FS) (procs []*runProc, boxed i
 		procs = append(procs, p)
 	}
 	sort.Slice(procs, func(i, j int) bool { return procs[i].pid < procs[j].pid })
-	return procs, boxed, complete
+	return procs, boxed, fronted, complete
+}
+
+// frontProgram receives visits for other programs, by settings that are not read here.
+var frontProgram = regexp.MustCompile(`^(haproxy|traefik|envoy|varnishd|squid|lighttpd|litespeed|openlitespeed|lshttpd|pound|h2o|cloudflared|frpc|ngrok)$`)
+
+// ownDotnet recognises a .NET application started by its own program: the tools
+// of .NET leave one of these files beside it.
+func ownDotnet(fsys fs.FS, exe string) bool {
+	if exe == "" || systemTools.MatchString(exe) {
+		return false
+	}
+	for _, name := range []string{exe + ".runtimeconfig.json", exe + ".deps.json", path.Dir(exe) + "/appsettings.json"} {
+		if info, err := fs.Lstat(fsys, name); err == nil && info.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
 }
 
 func languageOf(program string) string {
@@ -430,7 +452,7 @@ type runtimeReader struct {
 	packages []installed
 	listed   bool
 	unlisted bool // the packages of the system could not be read
-	allSites bool
+	allSites bool // every way from a website to an application is known
 }
 
 func (r *runtimeReader) facts(a *runApp) map[string]any {
@@ -559,6 +581,7 @@ var (
 	nodeHeader      = regexp.MustCompile(`(?m)^#define NODE_(MAJOR|MINOR|PATCH)_VERSION (\d{1,3})\s*$`)
 	pythonInName    = regexp.MustCompile(`python(\d\.\d{1,3})t?$`)
 	venvVersion     = regexp.MustCompile(`(?m)^version(?:_info)?\s*=\s*(\d\.\d{1,3})`)
+	venvSystem      = regexp.MustCompile(`(?m)^home\s*=\s*/usr/bin/?\s*$`)
 )
 
 // from says who provides a version: the system corrects its own packages itself.
@@ -747,28 +770,35 @@ func (r *runtimeReader) pythonVersion(a *runApp, venvs []string, f map[string]an
 		if m == nil {
 			continue
 		}
-		v := m[1]
-		_, own, found := r.pkg(func(i installed) bool {
-			return i.name == "python"+v || i.name == "python"+v+"-minimal" || i.name == "platform-python" ||
-				(i.name == "python3" && strings.HasPrefix(i.version[strings.Index(i.version, ":")+1:], v+"."))
-		})
-		place := strings.HasPrefix(p.exe, "usr/bin/") || strings.HasPrefix(p.exe, "usr/libexec/")
-		if r.unlisted && place {
-			f["version"] = v // who provides it is not known
-			return v
-		}
-		from(f, v, found && own && place)
-		return v
+		r.pythonFrom(f, m[1], strings.HasPrefix(p.exe, "usr/bin/") || strings.HasPrefix(p.exe, "usr/libexec/"))
+		return m[1]
 	}
 	for _, dir := range venvs {
 		if b, err := safefs.ReadFile(r.d.FS, dir+"/pyvenv.cfg", 64<<10); err == nil {
 			if m := venvVersion.FindSubmatch(b); m != nil {
-				f["version"] = string(m[1]) // who provides it is not known
+				if venvSystem.Match(b) { // made with the Python of the system, which uWSGI loads too
+					r.pythonFrom(f, string(m[1]), true)
+				} else {
+					f["version"] = string(m[1]) // who provides it is not known
+				}
 				return string(m[1])
 			}
 		}
 	}
 	return ""
+}
+
+// pythonFrom writes the version, and who provides it; place: it is where the system puts its own.
+func (r *runtimeReader) pythonFrom(f map[string]any, v string, place bool) {
+	_, own, found := r.pkg(func(i installed) bool {
+		return i.name == "python"+v || i.name == "python"+v+"-minimal" || i.name == "platform-python" ||
+			(i.name == "python3" && strings.HasPrefix(i.version[strings.Index(i.version, ":")+1:], v+"."))
+	})
+	if r.unlisted && place {
+		f["version"] = v // who provides it is not known
+		return
+	}
+	from(f, v, found && own && place)
 }
 
 // venvs are the private folders of packages the application runs with.

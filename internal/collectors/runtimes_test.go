@@ -334,7 +334,7 @@ func TestCommandLinesHaveOneBudget(t *testing.T) {
 		m.run(10+i, 1, 1000, "a.service", "/usr/bin/python3", "/srv/a", long)
 	}
 	m.file("proc/net/tcp", "head\n")
-	procs, _, complete := runningPrograms(context.Background(), m.fs)
+	procs, _, _, complete := runningPrograms(context.Background(), m.fs)
 	if complete || len(procs) >= 80 || len(procs) < 20 {
 		t.Errorf("%d programs, complete %v", len(procs), complete)
 	}
@@ -345,10 +345,10 @@ func TestRuntimesStopsWithItsTime(t *testing.T) {
 	m.file("srv/a/app.py", "")
 	m.run(10, 1, 1000, "a.service", "/usr/bin/python3.13", "/srv/a", []string{"python3", "app.py"})
 	m.file("proc/net/tcp", "head\n")
-	procs, _, _ := runningPrograms(context.Background(), m.fs)
+	procs, _, _, _ := runningPrograms(context.Background(), m.fs)
 	over, stop := context.WithCancel(context.Background())
 	stop()
-	if _, _, complete := runningPrograms(over, m.fs); complete {
+	if _, _, _, complete := runningPrograms(over, m.fs); complete {
 		t.Error("programs: said to be complete")
 	}
 	if _, all := groupPrograms(over, m.fs, procs); all || len(procs) != 1 {
@@ -387,6 +387,43 @@ func TestAnswerOfTheWebServerProvesNothing(t *testing.T) {
 		f, _ := Runtimes{}.Collect(context.Background(), collect.Deps{FS: m.fs, Run: runner.NewFake(nil), Probe: p})
 		if got := f["list"].([]any)[0].(map[string]any)["debug"]; got != want {
 			t.Errorf("%s: %v", body, got)
+		}
+	}
+}
+
+// HAProxy, Traefik and the like may publish an application that listens on this server only.
+func TestJavaBehindAProxyThatIsNotRead(t *testing.T) {
+	open := map[string]probe.Response{"127.0.0.1:8090/actuator": {Code: 200, Body: []byte(`{"_links":{"env":{"href":"x"}}}`)}}
+	closed := map[string]probe.Response{"127.0.0.1:8090/actuator": {Code: 404}}
+	for name, c := range map[string]struct {
+		proxy   string
+		answers map[string]probe.Response
+		want    string
+	}{
+		"no proxy": {"/usr/bin/bash", open, "[]"}, "shown behind HAProxy": {"/usr/sbin/haproxy", open, "null"},
+		"shown behind Traefik": {"/usr/local/bin/traefik", open, "null"}, "not shown": {"/usr/sbin/haproxy", closed, "[]"}, "no answer": {"/usr/sbin/haproxy", nil, "null"},
+	} {
+		m := newMachine()
+		m.file("srv/api/api.jar", jar(t, map[string]string{"META-INF/MANIFEST.MF": "Spring-Boot-Version: 3.2.1\n"}))
+		m.run(10, 1, 1000, "api.service", "/usr/bin/java", "/", []string{"java", "-jar", "/srv/api/api.jar"}, "0100007F:1F9A")
+		m.run(11, 1, 0, "front.service", c.proxy, "/", []string{"x"}, "00000000:0050")
+		if _, apps, _ := m.collect(t, c.answers); asJSON(t, apps["api"]["open_pages"]) != c.want {
+			t.Errorf("%s: %v", name, apps["api"])
+		}
+	}
+}
+
+func TestDotnetStartedByItsOwnProgram(t *testing.T) {
+	for _, beside := range []string{"srv/shop/Shop.runtimeconfig.json", "srv/shop/appsettings.json", ""} {
+		m := newMachine()
+		if beside != "" {
+			m.file(beside, "{}")
+		}
+		m.file("srv/shop/Shop", "")
+		m.run(10, 1, 1000, "shop.service", "/srv/shop/Shop", "/srv/shop", []string{"/srv/shop/Shop"}, "0100007F:1389")
+		_, apps, _ := m.collect(t, nil)
+		if (apps["shop"] != nil) != (beside != "") || (beside != "" && apps["shop"]["language"] != "dotnet") {
+			t.Errorf("%q: %v", beside, apps)
 		}
 	}
 }
