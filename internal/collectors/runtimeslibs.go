@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 
 	"agent/internal/deps"
 	"agent/internal/safefs"
@@ -18,6 +19,8 @@ import (
 const (
 	maxLibraries = 5000    // archives of one application
 	maxSettings  = 8 << 20 // settings of one Tomcat
+	maxTries     = 50000   // names looked for, for one application
+	maxNamed     = 2000    // archives named by another one
 )
 
 var (
@@ -38,21 +41,23 @@ type shelf struct {
 	seen   map[string]bool // files and folders already met
 	left   int64           // bytes that may still be read of the archives
 	room   int             // bytes that may still be read of the settings
+	tries  int             // names looked for
 	missed int             // what is there and could not be read
 	full   bool
 }
 
 func (r *runtimeReader) shelf() *shelf {
-	return &shelf{r: r, seen: map[string]bool{}, left: deps.JarBudget, room: maxSettings}
+	return &shelf{r: r, seen: map[string]bool{}, left: min(deps.JarBudget, r.jars), room: maxSettings}
 }
 
 func (s *shelf) stop() bool {
-	s.full = s.full || len(s.files) > maxLibraries || len(s.seen) > 2*maxLibraries || s.r.ctx.Err() != nil
+	s.full = s.full || len(s.files) > maxLibraries || len(s.seen) > 2*maxLibraries || s.tries > maxTries || s.room <= 0 || s.r.ctx.Err() != nil
 	return s.full
 }
 
 // resolve finds the real place of a file or folder the account may read.
 func (s *shelf) resolve(name string) (real string, info fs.FileInfo) {
+	s.tries++
 	real, err := safefs.Resolve(s.r.d.FS, name)
 	if err == nil {
 		info, err = fs.Lstat(s.r.d.FS, real)
@@ -61,7 +66,7 @@ func (s *shelf) resolve(name string) (real string, info fs.FileInfo) {
 		err = fs.ErrPermission
 	}
 	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
+		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
 			s.missed++
 		}
 		return "", nil
@@ -69,14 +74,16 @@ func (s *shelf) resolve(name string) (real string, info fs.FileInfo) {
 	return real, info
 }
 
+// list reads a folder, once.
 func (s *shelf) list(name string, max int) (real string, entries []fs.DirEntry) {
 	if s.stop() {
 		return "", nil
 	}
 	real, info := s.resolve(name)
-	if info == nil || !info.IsDir() {
+	if info == nil || !info.IsDir() || s.seen[real] {
 		return "", nil
 	}
+	s.seen[real] = true
 	entries, err := safefs.ReadDir(s.r.d.FS, real, max)
 	if err != nil {
 		s.missed++
@@ -106,10 +113,6 @@ func (s *shelf) add(name string, needed bool) {
 // folder keeps the archives of a folder.
 func (s *shelf) folder(name string, only *regexp.Regexp) {
 	real, entries := s.list(name, maxLibraries)
-	if real == "" || s.seen[real] {
-		return
-	}
-	s.seen[real] = true
 	for _, e := range entries {
 		if isJar(e.Name()) && (only == nil || only.MatchString(e.Name())) {
 			s.add(real+"/"+e.Name(), true)
@@ -119,12 +122,15 @@ func (s *shelf) folder(name string, only *regexp.Regexp) {
 
 // settings reads a file of settings; nil when it is not there.
 func (s *shelf) settings(name string) []byte {
+	if s.stop() {
+		return nil
+	}
 	real, info := s.resolve(name)
-	if info == nil || s.stop() {
+	if info == nil {
 		return nil
 	}
 	b, err := safefs.ReadFile(s.r.d.FS, real, maxManifest)
-	if s.room -= len(b); err != nil || s.room < 0 {
+	if s.room -= len(b); err != nil {
 		s.missed++
 		return nil
 	}
@@ -139,7 +145,9 @@ func (s *shelf) read() deps.Result {
 	files := slices.DeleteFunc(slices.Clone(s.files), systemJars.MatchString)
 	slices.Sort(files)
 	if len(files) > 0 && !s.stop() {
+		before := s.left
 		out = deps.ReadJars(s.r.ctx, s.r.d.FS, files, &s.left)
+		s.r.jars -= before - s.left
 	}
 	if s.stop() {
 		return deps.Result{Status: deps.StatusTooLarge, Ecosystem: "Maven"}
@@ -165,10 +173,6 @@ func (r *runtimeReader) tomcatLibraries(who account, home, base string, f map[st
 	}
 	serves := func(dir string) { // a folder of applications
 		real, entries := s.list(dir, 1000)
-		if real == "" || s.seen[real] {
-			return
-		}
-		s.seen[real] = true
 		for _, e := range entries {
 			name := real + "/" + e.Name()
 			if war, ok := strings.CutSuffix(name, ".war"); !ok {
@@ -239,7 +243,12 @@ func (r *runtimeReader) javaLibraries(a *runApp) deps.Result {
 			}
 		}
 		for i := from; i < len(s.files) && !s.stop(); i++ { // libraries named by an archive, which may name others
-			for _, to := range deps.ClassPath(r.d.FS, s.files[i], &s.left) {
+			named := deps.ClassPath(r.d.FS, s.files[i], &s.left)
+			if len(named) > maxNamed {
+				named = named[:maxNamed]
+				s.missed++
+			}
+			for _, to := range named {
 				u, err := url.Parse(to)
 				if err != nil || u.Scheme != "" || u.Host != "" || !isJar(u.Path) {
 					continue
@@ -321,6 +330,15 @@ func (s *shelf) classPath(p *runProc) {
 		case "--enable-preview", "--show-version", "--show-module-resolution":
 			continue
 		}
+		if strings.HasPrefix(arg, "-javaagent:") {
+			agent, _, _ := strings.Cut(strings.TrimPrefix(arg, "-javaagent:"), "=")
+			s.add(place(agent), true)
+			continue
+		}
+		if strings.HasPrefix(arg, "-Xbootclasspath/a:") {
+			s.missed++
+			continue
+		}
 		if strings.HasPrefix(arg, "@") || (strings.HasPrefix(arg, "--") && !joined) {
 			s.missed++ // a file of options, or an option that is not known and may take the next word
 			continue
@@ -332,10 +350,24 @@ func (s *shelf) classPath(p *runProc) {
 	keep()
 }
 
+// mayRead tells whether the account of the application may read these files of its
+// folder; those that are not there do not count.
+func (a *runApp) mayRead(fsys fs.FS, names ...string) bool {
+	if a.dir == "" {
+		return true
+	}
+	for _, name := range names {
+		real, err := safefs.Resolve(fsys, path.Join(a.dir, name))
+		if err == nil && !slices.ContainsFunc(a.procs, func(p *runProc) bool { return p.who.reads(fsys, real) }) {
+			return false
+		}
+	}
+	return true
+}
+
 // ruby lists the gems, and tells those that are not installed.
 func (r *runtimeReader) ruby(a *runApp, f map[string]any) {
-	lock, err := safefs.Resolve(r.d.FS, a.dir+"/Gemfile.lock")
-	if err == nil && a.dir != "" && !slices.ContainsFunc(a.procs, func(p *runProc) bool { return p.who.reads(r.d.FS, lock) }) {
+	if !a.mayRead(r.d.FS, "Gemfile.lock") {
 		f["deps"] = deps.Result{Status: deps.StatusUnreadable, Ecosystem: "RubyGems"}.Facts()
 		return
 	}

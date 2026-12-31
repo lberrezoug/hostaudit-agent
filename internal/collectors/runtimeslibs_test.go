@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"agent/internal/deps"
 )
@@ -209,6 +210,22 @@ func TestOnlyWhatTheAccountMayRead(t *testing.T) {
 		t.Errorf("%v", d)
 	}
 
+	m = newMachine()
+	m.fs["srv/n/package.json"] = owned(&fstest.MapFile{Data: []byte(`{"dependencies":{"express":"4"}}`)}, 1001, 1001, 0o600)
+	m.fs["srv/s.jar"] = owned(&fstest.MapFile{Data: []byte(secret)}, 1001, 1001, 0o600)
+	m.run(10, 1, 1000, "n.service", "/usr/bin/node", "/srv/n", []string{"node", "a.js"}, "0100007F:1F90")
+	m.run(11, 1, 1000, "s.service", "/opt/java/bin/java", "/srv", []string{"java", "-jar", "/srv/s.jar"}, "0100007F:1F91")
+	_, apps, err = m.collect(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := apps["n"]; n["framework"] != nil || n["deps"].(map[string]any)["status"] != "unreadable" {
+		t.Errorf("%v", n)
+	}
+	if s := apps["s"]; s["framework"] != nil || s["deps"].(map[string]any)["status"] != "missing" {
+		t.Errorf("%v", s)
+	}
+
 	for _, c := range []struct {
 		who  account
 		file *fstest.MapFile
@@ -240,8 +257,20 @@ func TestTooMuchForTomcatIsSaid(t *testing.T) {
 	m.run(10, 1, 1000, "t.service", "/opt/java/bin/java", "/", []string{"java", "-Dcatalina.home=/opt/t", "-Dcatalina.base=/opt/t"}, "0100007F:1F91")
 	_, apps, _ := m.collect(t, nil)
 	d := apps["t"]["deps"].(map[string]any)
-	// The folder that is too full, the two settings, the files past the room, the version of Tomcat.
-	if n, _ := d["invalid"].(int); d["status"] != "ok" || n < 12 {
+	if d["status"] != "too_large" {
+		t.Errorf("%v", d)
+	}
+
+	m = newMachine()
+	for i := range maxLibraries + 1 {
+		m.fs[fmt.Sprintf("opt/t/webapps/a/WEB-INF/lib/%d-1.jar", i)] = &fstest.MapFile{}
+	}
+	m.file("opt/t/webapps/README", "a file among the applications")
+	m.file("opt/t/conf/server.xml", `<Host appBase="${apps}"/><Host appBase=apps/>`)
+	m.run(10, 1, 1000, "t.service", "/opt/java/bin/java", "/", []string{"java", "-Dcatalina.home=/opt/t", "-Dcatalina.base=/opt/t"}, "0100007F:1F91")
+	_, apps, _ = m.collect(t, nil)
+	// The folder that is too full, the two settings, the version of Tomcat.
+	if d := apps["t"]["deps"].(map[string]any); d["status"] != "ok" || d["invalid"] != 4 {
 		t.Errorf("%v", d)
 	}
 }
@@ -278,5 +307,18 @@ func TestReplacedProgram(t *testing.T) {
 	shop := apps["shop"]
 	if shop["language"] != "go" || shop["version"] != nil || shop["deps"].(map[string]any)["status"] != "unreadable" {
 		t.Errorf("%v", shop)
+	}
+}
+
+func TestTheSameFolderIsReadOnce(t *testing.T) {
+	m := newMachine()
+	for i := range 3000 {
+		m.file(fmt.Sprintf("srv/a/lib/%d-1.jar", i), "x")
+	}
+	m.run(10, 1, 1000, "a.service", "/opt/java/bin/java", "/srv/a", []string{"java", "-javaagent:/srv/a/lib/1-1.jar=x", "-cp", strings.Repeat("lib/*:", 8000), "dz.Main"}, "0100007F:1F90")
+	start := time.Now()
+	_, apps, _ := m.collect(t, nil)
+	if d := apps["a"]["deps"].(map[string]any); d["status"] != "ok" || d["invalid"] != 3000 || time.Since(start) > 20*time.Second {
+		t.Errorf("%v after %s", d, time.Since(start))
 	}
 }

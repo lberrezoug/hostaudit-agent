@@ -43,6 +43,9 @@ func (r *runtimeReader) java(a *runApp, f map[string]any) {
 		}
 	}
 	for _, p := range a.procs {
+		if !p.readsOwn(r.d.FS) {
+			continue
+		}
 		home := firstNonEmpty(p.property("catalina.home"), p.property("catalina.base"))
 		if home != "" {
 			f["framework"] = "tomcat"
@@ -66,6 +69,20 @@ func (r *runtimeReader) java(a *runApp, f map[string]any) {
 			}
 		}
 	}
+}
+
+// readsOwn tells whether the account may read the archives its program was started with.
+func (p *runProc) readsOwn(fsys fs.FS) bool {
+	names := []string{p.script(fsys)}
+	if home := firstNonEmpty(p.property("catalina.home"), p.property("catalina.base")); home != "" {
+		names = append(names, home+"/lib/catalina.jar")
+	}
+	for _, name := range names {
+		if real, err := safefs.Resolve(fsys, name); name != "" && err == nil && !p.who.reads(fsys, real) {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *runtimeReader) javaVersion(exe string) string {

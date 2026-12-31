@@ -107,7 +107,7 @@ func (Runtimes) Collect(ctx context.Context, d collect.Deps) (map[string]any, er
 		apps, complete = apps[:maxRuntimeApps], false
 	}
 	allSites := linkSites(d.FS, apps)
-	r := &runtimeReader{allSites: allSites && !fronted, ctx: ctx, d: d, accounts: accountNames(d.FS), budget: packageBudget{used: map[string]int{}}}
+	r := &runtimeReader{allSites: allSites && !fronted, ctx: ctx, d: d, accounts: accountNames(d.FS), budget: packageBudget{used: map[string]int{}}, jars: 4 * deps.JarBudget}
 	list := []any{}
 	for _, a := range apps {
 		if ctx.Err() != nil {
@@ -524,8 +524,9 @@ type runtimeReader struct {
 	budget   packageBudget
 	packages []installed
 	listed   bool
-	unlisted bool // the packages of the system could not be read
-	allSites bool // every way from a website to an application is known
+	unlisted bool  // the packages of the system could not be read
+	allSites bool  // every way from a website to an application is known
+	jars     int64 // bytes that may still be read of the archives of Java, for the server
 }
 
 func (r *runtimeReader) facts(a *runApp) map[string]any {
@@ -719,7 +720,9 @@ func (r *runtimeReader) node(a *runApp, f map[string]any) {
 	dev := a.commandIs(nodeDev) || slices.ContainsFunc(a.procs, (*runProc).inspected)
 	f["dev_server"] = dev
 	framework := ""
-	if a.dir != "" {
+	if !a.mayRead(r.d.FS, "package.json", "node_modules", "node_modules/.package-lock.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock") {
+		f["deps"] = deps.Result{Status: deps.StatusUnreadable, Ecosystem: "npm"}.Facts()
+	} else if a.dir != "" {
 		var pack struct{ Dependencies map[string]json.RawMessage }
 		if b, err := safefs.ReadFile(r.d.FS, a.dir+"/package.json", maxManifest); err == nil && json.Unmarshal(b, &pack) == nil {
 			for _, known := range nodeFrameworks {
@@ -936,7 +939,7 @@ func (r *runtimeReader) python(a *runApp, f map[string]any) {
 		for _, lib := range []string{"lib", "lib64"} {
 			entries, _ := safefs.ReadDir(r.d.FS, dir+"/"+lib, 100)
 			for _, e := range entries {
-				if packs := dir + "/" + lib + "/" + e.Name() + "/site-packages"; safefs.IsRealDir(r.d.FS, packs) {
+				if packs := dir + "/" + lib + "/" + e.Name() + "/site-packages"; safefs.IsRealDir(r.d.FS, packs) && slices.ContainsFunc(a.procs, func(p *runProc) bool { return p.who.reads(r.d.FS, packs) }) {
 					folders = append(folders, packs)
 				}
 			}
