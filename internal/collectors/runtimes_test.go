@@ -39,6 +39,8 @@ func (m *machine) run(pid, parent, uid int, unit, exe, cwd string, args []string
 	}
 	link("exe", exe)
 	link("cwd", cwd)
+	link("ns/net", "net:[1]")
+	m.fs["proc/self/ns/net"] = m.fs[dir+"ns/net"]
 	m.file(dir+"cmdline", strings.Join(args, "\x00")+"\x00")
 	m.file(dir+"status", fmt.Sprintf("Name:\tx\nPPid:\t%d\nUid:\t%d\t%d\t%d\t%d\n", parent, uid, uid, uid, uid))
 	m.file(dir+"cgroup", "0::/system.slice/"+unit+"\n")

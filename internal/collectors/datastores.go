@@ -54,6 +54,7 @@ type storeReader struct {
 	outside  []netip.Addr
 	inner    []netip.Prefix
 	names    map[int]string
+	rules    int   // lines of access rules still to keep
 	left     int64 // bytes of settings files still to read, for all the servers together
 }
 
@@ -64,7 +65,7 @@ func (Datastores) Collect(ctx context.Context, d collect.Deps) (map[string]any, 
 	if procs == nil && !complete {
 		return nil, errors.New("running programs could not be listed")
 	}
-	r := &storeReader{ctx: ctx, d: d, packages: &runtimeReader{ctx: ctx, d: d}, names: accountNames(d.FS), left: maxPgBytes}
+	r := &storeReader{ctx: ctx, d: d, packages: &runtimeReader{ctx: ctx, d: d}, names: accountNames(d.FS), left: maxPgBytes, rules: maxPgRules}
 	ask, ok := d.Probe.(probe.Stores)
 	if ok {
 		r.ask = ask
@@ -157,15 +158,9 @@ func runningStores(ctx context.Context, fsys fs.FS) (procs []*runProc, boxed int
 		if cwd, err := fs.ReadLink(fsys, dir+"/cwd"); err == nil && !strings.HasSuffix(cwd, " (deleted)") {
 			p.cwd = strings.TrimPrefix(path.Clean(cwd), "/")
 		}
-		// Started again as another program meanwhile: what was read belongs to both.
-		if again, err := fs.ReadLink(fsys, dir+"/exe"); err != nil || again != to {
-			complete = complete && errors.Is(err, fs.ErrNotExist)
-			delete(found, pid)
-			continue
-		}
 		files := firstEntries(fsys, dir+"/fd", maxProcFiles)
-		network, _ := fs.ReadLink(fsys, dir+"/ns/net")
-		p.apart = len(files) == 0 || network != here
+		network, err := fs.ReadLink(fsys, dir+"/ns/net")
+		p.apart = len(files) == 0 || len(files) >= maxProcFiles || err != nil || network != here
 		for _, fd := range files {
 			to, err := fs.ReadLink(fsys, dir+"/fd/"+fd.Name())
 			if err != nil {
@@ -176,6 +171,12 @@ func runningStores(ctx context.Context, fsys fs.FS) (procs []*runProc, boxed int
 					p.ports = append(p.ports, l)
 				}
 			}
+		}
+		// Started again as another program meanwhile: what was read belongs to both.
+		if again, err := fs.ReadLink(fsys, dir+"/exe"); err != nil || again != to {
+			complete = complete && errors.Is(err, fs.ErrNotExist)
+			delete(found, pid)
+			continue
 		}
 	}
 	for pid, p := range found {
@@ -286,7 +287,10 @@ func (r *storeReader) question(p *runProc, f map[string]any, engine string) {
 	}
 	f["open"] = nil
 	if engine == "memcached" {
-		f["open_udp"] = udp
+		f["open_udp"] = nil
+		if !p.apart {
+			f["open_udp"] = udp
+		}
 	}
 	if (open || clear) && !p.apart {
 		f["open"] = open

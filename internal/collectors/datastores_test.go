@@ -74,6 +74,7 @@ func TestPostgresAccess(t *testing.T) {
 		"the address of a name":      {"host all all .example.test trust\n", "", anyAddr + "1538", true, nil, false},
 		"its own networks":           {"host all all samenet trust\n", "", anyAddr + "1538", true, true, false},
 		"rights not in octal":        {"local all all trust\n", "unix_socket_permissions = 770\n", "0100007F:1538", false, true, false},
+		"rights written for Go":      {"local all all trust\n", "unix_socket_permissions = 0o770\n", "0100007F:1538", false, nil, false},
 		"rights not understood":      {"local all all trust\n", "unix_socket_permissions = all\n", "0100007F:1538", false, nil, false},
 		"a line not understood":      {"local all all peer\nhost all all trust\n", "", anyAddr + "1538", nil, nil, nil},
 		"on two lines":               {"host all all \\\n0.0.0.0/0 trust\n", "", anyAddr + "1538", true, true, true},
@@ -148,12 +149,14 @@ func TestStoreInAnotherNetworkIsNotKnown(t *testing.T) {
 	m := newMachine()
 	m.postgres("", "host all all all trust\n", anyAddr+"1538")
 	m.run(20, 1, 100, "redis.service", "/usr/bin/redis-server", "/", []string{"redis-server *:6379"}, anyAddr+"18EB")
-	for pid, network := range map[string]string{"self": "net:[1]", "10": "net:[2]", "11": "net:[2]", "20": "net:[2]"} {
-		m.fs["proc/"+pid+"/ns/net"] = &fstest.MapFile{Mode: fs.ModeSymlink | 0o777, Data: []byte(network)}
+	m.run(21, 1, 100, "memcached.service", "/usr/bin/memcached", "/", []string{"memcached"}, anyAddr+"2BCB")
+	for _, pid := range []string{"10", "11", "20"} {
+		m.fs["proc/"+pid+"/ns/net"] = &fstest.MapFile{Mode: fs.ModeSymlink | 0o777, Data: []byte("net:[2]")}
 	}
+	delete(m.fs, "proc/21/ns/net") // not readable
 	_, list := m.stores(t, probe.Fake{Outside: outside})
-	for _, n := range []string{"redis", "postgresql@17-main"} {
-		if s := list[n]; len(list) != 2 || s["open"] != nil || s["outside"] != nil || s["any_address"] != nil || s["open_local"] != nil {
+	for _, n := range []string{"redis", "postgresql@17-main", "memcached"} {
+		if s := list[n]; len(list) != 3 || s["open"] != nil || s["open_udp"] != nil || s["outside"] != nil || s["any_address"] != nil || s["open_local"] != nil {
 			t.Errorf("%s: %v", n, s)
 		}
 	}

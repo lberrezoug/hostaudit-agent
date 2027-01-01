@@ -19,10 +19,10 @@ import (
 
 const (
 	maxPgFile  = 1 << 20
-	maxPgFiles = 200 // with the files included, for one server
-	maxPgDepth = 10  // like PostgreSQL itself
-	maxPgRules = 5000
-	maxPgBytes = 32 << 20 // for all the servers together
+	maxPgFiles = 200  // with the files included, for one server
+	maxPgDepth = 10   // like PostgreSQL itself
+	maxPgRules = 5000 // these two for all the servers together
+	maxPgBytes = 32 << 20
 )
 
 type pgFiles struct {
@@ -31,7 +31,7 @@ type pgFiles struct {
 	who   account
 	left  int    // files
 	bytes *int64 // and what they hold
-	kept  int    // rules
+	rules *int   // still to keep
 }
 
 // read follows the links an administrator made, never further than the account may read.
@@ -221,10 +221,10 @@ type hbaRule struct {
 
 var hbaKinds = []string{"local", "host", "hostssl", "hostnossl", "hostgssenc", "hostnogssenc"}
 
-// rules reads a pg_hba.conf and the files it includes, in order
+// access reads a pg_hba.conf and the files it includes, in order
 // (https://www.postgresql.org/docs/current/auth-pg-hba-conf.html). PostgreSQL refuses a
 // file with a line it cannot read, and keeps the rules it had: they are then not known.
-func (p *pgFiles) rules(name string, depth int) ([]hbaRule, error) {
+func (p *pgFiles) access(name string, depth int) ([]hbaRule, error) {
 	b, err := p.read(name)
 	if err != nil {
 		return nil, err
@@ -247,7 +247,7 @@ func (p *pgFiles) rules(name string, depth int) ([]hbaRule, error) {
 				}
 			}
 			for _, file := range files {
-				more, err := p.rules(file, depth+1)
+				more, err := p.access(file, depth+1)
 				if err != nil && (kind.text != "include_if_exists" || !errors.Is(err, fs.ErrNotExist)) {
 					return nil, err
 				}
@@ -256,7 +256,7 @@ func (p *pgFiles) rules(name string, depth int) ([]hbaRule, error) {
 			continue
 		}
 		r, ok := hbaLine(f)
-		if p.kept++; !ok || p.kept > maxPgRules {
+		if *p.rules--; !ok || *p.rules < 0 {
 			return nil, errHba
 		}
 		out = append(out, r)
@@ -394,6 +394,8 @@ func judge(rules []hbaRule, socket, tcp bool, inner []netip.Prefix) hbaVerdict {
 	return v
 }
 
+var pgNumber = regexp.MustCompile(`^(0[xX][0-9a-fA-F]+|\d+)$`)
+
 var pgMajor = regexp.MustCompile(`^(\d{2}|9\.\d)$`)
 
 // postgres fills the facts of one server of PostgreSQL. p.cwd is its data folder: it
@@ -404,7 +406,7 @@ func (r *storeReader) postgres(p *runProc, f map[string]any) {
 	if seen && !outside {
 		f["any_address"], f["open"] = false, false
 	}
-	files := &pgFiles{ctx: r.ctx, fsys: r.d.FS, who: p.who, left: maxPgFiles, bytes: &r.left}
+	files := &pgFiles{ctx: r.ctx, fsys: r.d.FS, who: p.who, left: maxPgFiles, bytes: &r.left, rules: &r.rules}
 	if p.cwd == "" {
 		return
 	}
@@ -449,14 +451,14 @@ func (r *storeReader) postgres(p *runProc, f map[string]any) {
 	if v := set["hba_file"]; v != "" {
 		hba = beside(p.cwd+"/x", v)
 	}
-	rules, err := files.rules(hba, 0)
+	rules, err := files.access(hba, 0)
 	if err != nil {
 		return
 	}
 	socket := true
 	if v, ok := set["unix_socket_permissions"]; ok {
 		n, err := strconv.ParseUint(v, 0, 32) // like PostgreSQL: 0770 is octal, 770 is not
-		if err != nil {
+		if err != nil || !pgNumber.MatchString(v) {
 			return
 		}
 		socket = n&2 != 0 // to connect, the right to write (unix(7))
