@@ -119,12 +119,15 @@ aside. It learns whether they answer without a password in two ways:
 
 - PostgreSQL: from its settings files (`postgresql.conf`, `pg_hba.conf` and the files they include). Only three settings are
   kept: the place of `pg_hba.conf`, `shared_buffers` and the rights of its local socket. Lines hidden by an earlier one are
-  not counted. The rights of accounts inside the database are not read;
+  not counted. A file changed since PostgreSQL last read it is judged as it is written. A line that cannot be read makes
+  the whole file unknown. The rights of accounts inside the database are not read;
 - Redis, Valkey, MongoDB and Memcached: by asking them, from this server only, without any password: `PING`, then `CONFIG GET
   maxmemory` and `INFO server` (Redis, Valkey); `version` (Memcached); `getLog` with `*`, which gives the names of the logs,
   and `buildInfo` (MongoDB). The question goes through the address other machines use too, because the protected mode of Redis
   only refuses those. A server that only accepts TLS is reported as unknown, and the memory limit of Redis is not known when it
   asks for a password.
+
+A server that runs in a network of its own is listed, but whether it can be reached is unknown.
 
 Podman, Docker and virtual machine networks of the server itself do not count as another machine.
 

@@ -54,6 +54,7 @@ type storeReader struct {
 	outside  []netip.Addr
 	inner    []netip.Prefix
 	names    map[int]string
+	left     int64 // bytes of settings files still to read, for all the servers together
 }
 
 func (Datastores) Collect(ctx context.Context, d collect.Deps) (map[string]any, error) {
@@ -63,7 +64,7 @@ func (Datastores) Collect(ctx context.Context, d collect.Deps) (map[string]any, 
 	if procs == nil && !complete {
 		return nil, errors.New("running programs could not be listed")
 	}
-	r := &storeReader{ctx: ctx, d: d, packages: &runtimeReader{ctx: ctx, d: d}, names: accountNames(d.FS)}
+	r := &storeReader{ctx: ctx, d: d, packages: &runtimeReader{ctx: ctx, d: d}, names: accountNames(d.FS), left: maxPgBytes}
 	ask, ok := d.Probe.(probe.Stores)
 	if ok {
 		r.ask = ask
@@ -72,6 +73,9 @@ func (Datastores) Collect(ctx context.Context, d collect.Deps) (map[string]any, 
 			return nil, errors.New("network interfaces could not be listed")
 		}
 	}
+	// Any account may run programs with these names: those of the system come first, so
+	// that the others cannot use up the time and the places of the real ones.
+	sort.SliceStable(procs, func(i, j int) bool { return procs[i].system() && !procs[j].system() })
 	if len(procs) > maxStores {
 		procs, complete = procs[:maxStores], false
 	}
@@ -89,6 +93,8 @@ func (Datastores) Collect(ctx context.Context, d collect.Deps) (map[string]any, 
 	}
 	return f, nil
 }
+
+func (p *runProc) system() bool { return p.uid >= 0 && p.uid < 1000 }
 
 func engineOf(program string) string {
 	for _, e := range engines {
@@ -110,6 +116,7 @@ func runningStores(ctx context.Context, fsys fs.FS) (procs []*runProc, boxed int
 		return nil, 0, false
 	}
 	complete = true
+	here, _ := fs.ReadLink(fsys, "proc/self/ns/net")
 	found := map[int]*runProc{}
 	box := map[int]bool{}
 	for _, e := range entries {
@@ -150,7 +157,16 @@ func runningStores(ctx context.Context, fsys fs.FS) (procs []*runProc, boxed int
 		if cwd, err := fs.ReadLink(fsys, dir+"/cwd"); err == nil && !strings.HasSuffix(cwd, " (deleted)") {
 			p.cwd = strings.TrimPrefix(path.Clean(cwd), "/")
 		}
-		for _, fd := range firstEntries(fsys, dir+"/fd", maxProcFiles) {
+		// Started again as another program meanwhile: what was read belongs to both.
+		if again, err := fs.ReadLink(fsys, dir+"/exe"); err != nil || again != to {
+			complete = complete && errors.Is(err, fs.ErrNotExist)
+			delete(found, pid)
+			continue
+		}
+		files := firstEntries(fsys, dir+"/fd", maxProcFiles)
+		network, _ := fs.ReadLink(fsys, dir+"/ns/net")
+		p.apart = len(files) == 0 || network != here
+		for _, fd := range files {
 			to, err := fs.ReadLink(fsys, dir+"/fd/"+fd.Name())
 			if err != nil {
 				continue
@@ -191,6 +207,9 @@ func (r *storeReader) facts(p *runProc) map[string]any {
 		}
 	}
 	f["outside"] = slices.ContainsFunc(p.ports, r.reached)
+	if p.apart {
+		f["outside"] = nil
+	}
 	if p.lang == "postgresql" {
 		r.postgres(p, f)
 		return f
@@ -228,7 +247,7 @@ func (r *storeReader) reached(l listener) bool {
 // question asks the store itself, once from inside the server and once through its
 // outside address: Redis does not answer both in the same way.
 func (r *storeReader) question(p *runProc, f map[string]any, engine string) {
-	open, clear, here := false, true, false
+	open, udp, clear, here := false, false, true, false
 	var told probe.Store
 	told.MaxMemory = -1
 	keep := func(s probe.Store) {
@@ -245,7 +264,8 @@ func (r *storeReader) question(p *runProc, f map[string]any, engine string) {
 			continue // the port servers of a cluster use between themselves
 		}
 		if l.proto == "udp" {
-			open = open || (engine == "memcached" && r.reached(l)) // it has no password there
+			udp = udp || (engine == "memcached" && r.reached(l)) // it has no password there
+			open = open || udp
 			continue
 		}
 		if r.ask == nil {
@@ -265,7 +285,10 @@ func (r *storeReader) question(p *runProc, f map[string]any, engine string) {
 		}
 	}
 	f["open"] = nil
-	if open || clear {
+	if engine == "memcached" {
+		f["open_udp"] = udp
+	}
+	if (open || clear) && !p.apart {
 		f["open"] = open
 	}
 	if engine == "mongodb" {
@@ -281,7 +304,10 @@ func (r *storeReader) question(p *runProc, f map[string]any, engine string) {
 		f["version"] = told.Version
 	}
 	if engine == "redis" && told.MaxMemory >= 0 {
-		f["max_memory_mb"] = int((told.MaxMemory + 1<<20 - 1) >> 20) // a small limit is not "none"
+		f["max_memory_mb"] = int(told.MaxMemory >> 20)
+		if told.MaxMemory&(1<<20-1) != 0 {
+			f["max_memory_mb"] = int(told.MaxMemory>>20) + 1 // a small limit is not "none"
+		}
 	}
 }
 

@@ -87,8 +87,12 @@ func (Database) Collect(ctx context.Context, d collect.Deps) (map[string]any, er
 		setInt(f, "users_without_password", string(out))
 	}
 	if prefix != "" {
+		own := ""
+		if f["engine"] == "MySQL" {
+			own = "-mysql"
+		}
 		for fact, id := range map[string]string{"users_from_anywhere": "db-any-host", "users_with_every_right": "db-full-rights"} {
-			if out, err := run(ctx, d, prefix+id); err == nil {
+			if out, err := run(ctx, d, prefix+id+own); err == nil {
 				setInt(f, fact, string(out))
 			}
 		}

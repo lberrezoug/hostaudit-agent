@@ -3,9 +3,12 @@ package collectors
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
+	"math"
 	"net/netip"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"agent/internal/collect"
 	"agent/internal/privacy"
@@ -68,7 +71,15 @@ func TestPostgresAccess(t *testing.T) {
 		"for the containers":         {"host all all 172.17.0.0/16 trust\n", "", anyAddr + "1538", false, true, false},
 		"a name between quotes":      {"host \"all\" \"all\" 0.0.0.0/0 reject\nhost all all 10.0.0.0/8 trust # x\n", "", anyAddr + "1538", true, false, false},
 		"include not found":          {"include missing.conf\n", "", anyAddr + "1538", nil, nil, nil},
-		"the address of a name":      {"host all all .example.test trust\n", "", anyAddr + "1538", true, false, false},
+		"the address of a name":      {"host all all .example.test trust\n", "", anyAddr + "1538", true, nil, false},
+		"its own networks":           {"host all all samenet trust\n", "", anyAddr + "1538", true, true, false},
+		"rights not in octal":        {"local all all trust\n", "unix_socket_permissions = 770\n", "0100007F:1538", false, true, false},
+		"rights not understood":      {"local all all trust\n", "unix_socket_permissions = all\n", "0100007F:1538", false, nil, false},
+		"a line not understood":      {"local all all peer\nhost all all trust\n", "", anyAddr + "1538", nil, nil, nil},
+		"on two lines":               {"host all all \\\n0.0.0.0/0 trust\n", "", anyAddr + "1538", true, true, true},
+		"IPv6":                       {"host all all ::/0 reject\nhost all all 2001:db8::/32 trust\n", "", anyAddr + "1538", false, false, false},
+		"includes itself":            {"include pg_hba.conf\nhost all all all trust\n", "", anyAddr + "1538", nil, nil, nil},
+		"too many lines":             {strings.Repeat("local a b peer\n", maxPgRules+1), "", anyAddr + "1538", nil, nil, nil},
 	} {
 		m := newMachine()
 		m.postgres(c.conf, c.hba, c.at)
@@ -129,6 +140,44 @@ func TestStoresThatAreAsked(t *testing.T) {
 				t.Errorf("%s %s: %v, want %v", name, k, list[name][k], v)
 			}
 		}
+	}
+}
+
+// A program with its own network has ports this one does not see.
+func TestStoreInAnotherNetworkIsNotKnown(t *testing.T) {
+	m := newMachine()
+	m.postgres("", "host all all all trust\n", anyAddr+"1538")
+	m.run(20, 1, 100, "redis.service", "/usr/bin/redis-server", "/", []string{"redis-server *:6379"}, anyAddr+"18EB")
+	for pid, network := range map[string]string{"self": "net:[1]", "10": "net:[2]", "11": "net:[2]", "20": "net:[2]"} {
+		m.fs["proc/"+pid+"/ns/net"] = &fstest.MapFile{Mode: fs.ModeSymlink | 0o777, Data: []byte(network)}
+	}
+	_, list := m.stores(t, probe.Fake{Outside: outside})
+	for _, n := range []string{"redis", "postgresql@17-main"} {
+		if s := list[n]; len(list) != 2 || s["open"] != nil || s["outside"] != nil || s["any_address"] != nil || s["open_local"] != nil {
+			t.Errorf("%s: %v", n, s)
+		}
+	}
+}
+
+func TestProgramsOfAccountsDoNotHideTheReal(t *testing.T) {
+	m := newMachine()
+	for pid := 100; pid < 100+maxStores; pid++ {
+		m.run(pid, 1, 1001, "", "/home/x/redis-server", "/", []string{"redis-server"}, anyAddr+"18EB")
+	}
+	m.run(900, 1, 110, "redis.service", "/usr/bin/redis-server", "/", []string{"redis-server"}, anyAddr+"18EC")
+	m.file("proc/net/tcp", "head\n"+strings.Join(m.tcp, "\n"))
+	f, _ := Datastores{}.Collect(context.Background(), collect.Deps{FS: m.fs, Run: runner.NewFake(nil), Probe: probe.Fake{Outside: outside}})
+	if list := f["list"].([]any); f["complete"] != false || list[0].(map[string]any)["name"] != "redis" {
+		t.Fatalf("%v", f)
+	}
+}
+
+func TestHugeMemoryLimit(t *testing.T) {
+	m := newMachine()
+	m.run(20, 1, 110, "redis.service", "/usr/bin/redis-server", "/", []string{"redis-server"}, "0100007F:18EB")
+	_, list := m.stores(t, probe.Fake{Stores: map[string]probe.Store{"127.0.0.1:6379": {Access: probe.Open, MaxMemory: math.MaxInt64}}})
+	if n, _ := list["redis"]["max_memory_mb"].(int); n <= 0 {
+		t.Errorf("%v", list["redis"])
 	}
 }
 

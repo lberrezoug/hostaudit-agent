@@ -1,6 +1,7 @@
 package collectors
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"net/netip"
@@ -20,17 +21,25 @@ const (
 	maxPgFile  = 1 << 20
 	maxPgFiles = 200 // with the files included, for one server
 	maxPgDepth = 10  // like PostgreSQL itself
+	maxPgRules = 5000
+	maxPgBytes = 32 << 20 // for all the servers together
 )
 
 type pgFiles struct {
-	fsys fs.FS
-	who  account
-	left int
+	ctx   context.Context
+	fsys  fs.FS
+	who   account
+	left  int    // files
+	bytes *int64 // and what they hold
+	kept  int    // rules
 }
 
 // read follows the links an administrator made, never further than the account may read.
 func (p *pgFiles) read(name string) ([]byte, error) {
-	if p.left--; p.left < 0 {
+	if err := p.ctx.Err(); err != nil {
+		return nil, err
+	}
+	if p.left--; p.left < 0 || *p.bytes <= 0 {
 		return nil, safefs.ErrLimit
 	}
 	real, err := safefs.Resolve(p.fsys, name)
@@ -40,7 +49,9 @@ func (p *pgFiles) read(name string) ([]byte, error) {
 	if !p.who.reads(p.fsys, real) {
 		return nil, fs.ErrPermission
 	}
-	return safefs.ReadFile(p.fsys, real, maxPgFile)
+	b, err := safefs.ReadFile(p.fsys, real, maxPgFile)
+	*p.bytes -= int64(len(b))
+	return b, err
 }
 
 // list gives the files of a folder that end with suffix, those PostgreSQL reads for "include_dir".
@@ -200,6 +211,8 @@ type hbaRule struct {
 	everyone    bool   // every database and every account
 	replication bool
 	all, here   bool // every address; the addresses of the server itself
+	near        bool // those of its networks, the server itself included
+	named       bool // the name of a machine: which one is not known
 	known       bool // the address is a network
 	net         netip.Prefix
 	method      string
@@ -209,7 +222,8 @@ type hbaRule struct {
 var hbaKinds = []string{"local", "host", "hostssl", "hostnossl", "hostgssenc", "hostnogssenc"}
 
 // rules reads a pg_hba.conf and the files it includes, in order
-// (https://www.postgresql.org/docs/current/auth-pg-hba-conf.html).
+// (https://www.postgresql.org/docs/current/auth-pg-hba-conf.html). PostgreSQL refuses a
+// file with a line it cannot read, and keeps the rules it had: they are then not known.
 func (p *pgFiles) rules(name string, depth int) ([]hbaRule, error) {
 	b, err := p.read(name)
 	if err != nil {
@@ -225,7 +239,7 @@ func (p *pgFiles) rules(name string, depth int) ([]hbaRule, error) {
 			continue
 		}
 		kind := f[0][0]
-		if len(f) >= 2 && !kind.quoted && strings.HasPrefix(kind.text, "include") {
+		if len(f) == 2 && (kind.is("include") || kind.is("include_if_exists") || kind.is("include_dir")) {
 			files := []string{beside(name, f[1][0].text)}
 			if kind.text == "include_dir" {
 				if files, err = p.list(files[0], ".conf"); err != nil {
@@ -241,12 +255,16 @@ func (p *pgFiles) rules(name string, depth int) ([]hbaRule, error) {
 			}
 			continue
 		}
-		if r, ok := hbaLine(f); ok {
-			out = append(out, r)
+		r, ok := hbaLine(f)
+		if p.kept++; !ok || p.kept > maxPgRules {
+			return nil, errHba
 		}
+		out = append(out, r)
 	}
 	return out, nil
 }
+
+var errHba = errors.New("pg_hba.conf could not be read")
 
 func hbaLine(f [][]hbaToken) (hbaRule, bool) {
 	r := hbaRule{kind: f[0][0].text}
@@ -268,6 +286,7 @@ func hbaLine(f [][]hbaToken) (hbaRule, bool) {
 		case at.is("samehost") || at.text == "localhost":
 			r.here = true
 		case at.is("samenet"):
+			r.near = true
 		default:
 			if prefix, err := netip.ParsePrefix(at.text); err == nil {
 				r.net, r.known = prefix.Masked(), true
@@ -281,7 +300,9 @@ func hbaLine(f [][]hbaToken) (hbaRule, bool) {
 					return r, false
 				}
 				r.net, r.known, rest = prefix, true, rest[1:]
-			} // else the name of a machine
+			} else {
+				r.named = true
+			}
 			if r.known {
 				r.all = r.net.Bits() == 0
 				r.here = r.net.Bits() >= 8 && r.net.Addr().Is4() && r.net.Addr().IsLoopback() || r.net.Addr() == netip.IPv6Loopback() && r.net.Bits() == 128
@@ -341,6 +362,7 @@ func (r hbaRule) hides(other hbaRule) bool {
 // hbaVerdict is what a whole file allows.
 type hbaVerdict struct {
 	local   bool // a program of the server comes in without a password
+	doubt   bool // perhaps: by the name of a machine, which may be this one
 	outside bool // another machine does
 	anyone  bool // every address may try
 }
@@ -365,7 +387,8 @@ func judge(rules []hbaRule, socket, tcp bool, inner []netip.Prefix) hbaVerdict {
 		boxes := r.known && slices.ContainsFunc(inner, func(p netip.Prefix) bool {
 			return p.Bits() <= r.net.Bits() && p.Contains(r.net.Addr())
 		})
-		v.local = v.local || r.all || r.here || boxes
+		v.local = v.local || r.all || r.here || r.near || boxes
+		v.doubt = v.doubt || r.named
 		v.outside = v.outside || (!r.here && !boxes)
 	}
 	return v
@@ -376,12 +399,12 @@ var pgMajor = regexp.MustCompile(`^(\d{2}|9\.\d)$`)
 // postgres fills the facts of one server of PostgreSQL. p.cwd is its data folder: it
 // works from there, whatever the way it was started.
 func (r *storeReader) postgres(p *runProc, f map[string]any) {
-	outside := f["outside"].(bool)
-	f["open_local"], f["any_address"], f["open"] = nil, nil, nil
-	if !outside {
+	outside, seen := f["outside"].(bool)
+	f["open_local"], f["any_address"], f["open"], f["shared_buffers_mb"] = nil, nil, nil, nil
+	if seen && !outside {
 		f["any_address"], f["open"] = false, false
 	}
-	files := &pgFiles{fsys: r.d.FS, who: p.who, left: maxPgFiles}
+	files := &pgFiles{ctx: r.ctx, fsys: r.d.FS, who: p.who, left: maxPgFiles, bytes: &r.left}
 	if p.cwd == "" {
 		return
 	}
@@ -419,6 +442,9 @@ func (r *storeReader) postgres(p *runProc, f map[string]any) {
 			f["shared_buffers_mb"] = mb
 		}
 	}
+	if !seen {
+		return
+	}
 	hba := p.cwd + "/pg_hba.conf"
 	if v := set["hba_file"]; v != "" {
 		hba = beside(p.cwd+"/x", v)
@@ -429,11 +455,17 @@ func (r *storeReader) postgres(p *runProc, f map[string]any) {
 	}
 	socket := true
 	if v, ok := set["unix_socket_permissions"]; ok {
-		n, err := strconv.ParseUint(strings.TrimPrefix(v, "0o"), 8, 32)
-		socket = err != nil || n&2 != 0 // to connect, the right to write (unix(7))
+		n, err := strconv.ParseUint(v, 0, 32) // like PostgreSQL: 0770 is octal, 770 is not
+		if err != nil {
+			return
+		}
+		socket = n&2 != 0 // to connect, the right to write (unix(7))
 	}
 	v := judge(rules, socket, len(p.ports) > 0, r.inner)
-	f["open_local"], f["open"], f["any_address"] = v.local, outside && v.outside, outside && v.anyone
+	f["open"], f["any_address"] = outside && v.outside, outside && v.anyone
+	if v.local || !v.doubt {
+		f["open_local"] = v.local
+	}
 }
 
 // given reads the settings on the command line of PostgreSQL: "-c name=value", "--name=value", "-B value", "-D folder".

@@ -79,6 +79,7 @@ type runProc struct {
 	sockets          []string
 	made             *deps.Compiled // Go and Rust only
 	who              account
+	apart            bool // its ports cannot be seen from here: another network of its own (datastores only)
 }
 
 // runApp is one application: the programs of one language that run in one folder.
