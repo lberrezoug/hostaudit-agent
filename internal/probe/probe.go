@@ -259,7 +259,20 @@ type Fake struct {
 	Defaults  map[string]Response // key: host; answer for any other path
 	Old       map[string]bool     // key: host; whether it accepts TLS 1.0 or 1.1 (absent: no answer)
 	Fail      map[string]bool     // key: host + path, or host + "*" for every path; no answer
+	Stores    map[string]Store    // key: "ip:port"; no answer when absent
+	Outside   []netip.Addr
+	Inner     []netip.Prefix
 }
+
+func (f Fake) Store(_ context.Context, address, _ string) (Store, error) {
+	s, ok := f.Stores[address]
+	if !ok {
+		return Store{}, errors.New("no answer")
+	}
+	return s, nil
+}
+
+func (f Fake) Networks() ([]netip.Addr, []netip.Prefix, error) { return f.Outside, f.Inner, nil }
 
 func (f Fake) Cert(_ context.Context, _, host string) (Cert, error) {
 	c, ok := f.Certs[host]

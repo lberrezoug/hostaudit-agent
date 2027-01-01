@@ -168,7 +168,7 @@ func readDpkg(fsys fs.FS) ([]installed, error) {
 // projects put in their versions, or by who maintains the package.
 var (
 	foreignVersion    = regexp.MustCompile(`(?i)sury|\+maria~|\.pgdg|nodesource|percona|~ppa|\+p\d+\.\d+|[-~.+](debian|ubuntu)\.?\d+(\.\d+)?~|~(bullseye|bookworm|trixie|forky|focal|jammy|noble|resolute)\d*$|\+(focal|jammy|noble|resolute)\d+$|-1(debian1\d|ubuntu2\d\.04)$`)
-	foreignMaintainer = regexp.MustCompile(`(?i)@(plesk|cloudlinux|docker|f5|nginx|oracle|mysql|mariadb|percona|redis|elastic|nodesource|grafana|gitlab|crowdsec|microsoft)\.(com|net|org|io)>`)
+	foreignMaintainer = regexp.MustCompile(`(?i)@(plesk|cloudlinux|docker|f5|nginx|oracle|mysql|mariadb|mongodb|percona|redis|elastic|nodesource|grafana|gitlab|crowdsec|microsoft)\.(com|net|org|io)>`)
 )
 
 // dpkgPackage names the source of a package: "Source: name (version)", the

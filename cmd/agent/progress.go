@@ -31,6 +31,7 @@ var labels = map[string]string{
 	"software":   "installed packages and their versions",
 	"containers": "Docker containers and proxies",
 	"runtimes":   "applications that run (Node.js, Python, Java, Ruby, Go, Rust)",
+	"datastores": "databases and caches (settings only)",
 	"dns":        "DNS zones",
 	"ha":         "high availability",
 	"logs":       "error logs (counters only)",

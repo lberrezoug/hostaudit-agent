@@ -12,7 +12,7 @@ cloud-init...), main services and local firewall tools. It then runs the **audit
 | Module | Sections | Runs when |
 |---|---|---|
 | `system` | `system`, `security`, `hardening`, `integrity` | always |
-| `software` | `software`, `containers`, `runtimes` | always; `runtimes` only without a control panel |
+| `software` | `software`, `containers`, `runtimes`, `datastores` | always; `runtimes` and `datastores` only without a control panel |
 | `plesk` | `plesk` | Plesk is installed |
 | `backups` | `backups` | always (*) |
 | `mail` | `mail` | Postfix is installed (*) |
@@ -36,7 +36,8 @@ Zimbra): it writes these settings its own way, and the agent leaves them alone.
 | Websites | PHP versions and settings, certificates, HTTPS redirect, exposed files, security headers |
 | Applications | WordPress (through WP Toolkit), Laravel and Node.js: versions, debug mode, public package versions. Without a control panel: see below |
 | Mail | Login methods offered by Dovecot and Postfix, logins accepted without encryption, number of mailboxes with a hashed or a readable password (never the passwords), SPF, DKIM, DMARC, antispam and mail antivirus running (fixed program names: ClamAV, Dr.Web, Kaspersky, SpamAssassin, Rspamd, Amavis), sending limits, open relay, queue, signs of a stolen mailbox, refused logins of the last 24 hours, mail sent by the sites (counters only) |
-| Database | MariaDB version, memory settings, accounts without a password, slow query log |
+| Database | MariaDB version, memory settings, accounts without a password, slow query log. Without a control panel: number of accounts open to every address, and of accounts other than the administrator with every right |
+| Databases and caches that run | Without a control panel: PostgreSQL, MariaDB, MySQL, Redis, Valkey, MongoDB and Memcached: service, account, ports, version, whether they answer without a password. See below |
 | DNS | Zones held by BIND (name, primary or secondary), who may use the server as a resolver, zones that anyone may copy, number of secondary servers (never their addresses or keys) |
 | High availability | Plesk high availability and Pacemaker: number of nodes, nodes online, quorum, fencing (never the names of the nodes) |
 | Error logs | Web server, PHP and database errors of the last 7 days, counted by kind and by site; no line, address or page is copied |
@@ -110,6 +111,22 @@ the agent reports:
   - Rust: only the programs built with [cargo-auditable](https://github.com/rust-secure-code/cargo-auditable).
 
 What cannot be told is reported as unknown.
+
+The databases and the caches are found from the running programs as well; those of containers are counted only. What they
+hold is never read, nor the names of their databases and accounts. For each of them, the agent reports its service, its
+account, its ports, its version, whether the system provides it, and whether another machine can reach it, a firewall left
+aside. It learns whether they answer without a password in two ways:
+
+- PostgreSQL: from its settings files (`postgresql.conf`, `pg_hba.conf` and the files they include). Only three settings are
+  kept: the place of `pg_hba.conf`, `shared_buffers` and the rights of its local socket. Lines hidden by an earlier one are
+  not counted. The rights of accounts inside the database are not read;
+- Redis, Valkey, MongoDB and Memcached: by asking them, from this server only, without any password: `PING`, then `CONFIG GET
+  maxmemory` and `INFO server` (Redis, Valkey); `version` (Memcached); `getLog` with `*`, which gives the names of the logs,
+  and `buildInfo` (MongoDB). The question goes through the address other machines use too, because the protected mode of Redis
+  only refuses those. A server that only accepts TLS is reported as unknown, and the memory limit of Redis is not known when it
+  asks for a password.
+
+Podman, Docker and virtual machine networks of the server itself do not count as another machine.
 
 For backups, the agent looks for known tools, scheduled tasks and the age of the latest archive in the usual folders; it opens none of them. What only a control
 panel knows (mailboxes, subscriptions) is left out, and the inside of Docker containers
@@ -201,7 +218,7 @@ cp agent-linux-amd64 /root/audit/agent
 |---|---|
 | `--out FILE` | File to write. It must not exist yet; it is created with mode 0600. |
 | `--deep` | Adds the slower integrity checks (`dpkg -V`, scan of website files). |
-| `--only a,b` | Runs only these collectors: `system`, `security`, `hardening`, `integrity`, `plesk`, `web`, `mail`, `database`, `backups`, `apps`, `exposure`, `wordpress`, `dns`, `ha`, `logs`, `software`, `containers`, `runtimes`. |
+| `--only a,b` | Runs only these collectors: `system`, `security`, `hardening`, `integrity`, `plesk`, `web`, `mail`, `database`, `backups`, `apps`, `exposure`, `wordpress`, `dns`, `ha`, `logs`, `software`, `containers`, `runtimes`, `datastores`. |
 
 `agent version` prints the version. `agent run` takes `--platform`, the code in `AUDIT_CODE` (or `--code`, visible to
 other local users in `ps`) and, for tests, `--keep` (the binary is not removed). The binary is removed

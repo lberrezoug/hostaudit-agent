@@ -47,21 +47,35 @@ var (
 func p(id string, args ...string) Spec { return Spec{ID: id, Path: plesk, Args: args} }
 
 // dbQueries only read; they run through Plesk or, without it, through the
-// client of the database as root on the local socket (never a remote server).
+// client of the database as root on the local socket (never a remote server). A role
+// of MariaDB has an empty host: nobody logs in with it.
 var dbQueries = map[string]string{ // #nosec G101 -- these queries count accounts without a password, they hold no secret
 	"db-version":               "select version()",
 	"db-status":                "show global status",
 	"db-variables":             "show global variables where Variable_name in ('slow_query_log','innodb_buffer_pool_size','max_connections','innodb_flush_log_at_trx_commit','key_buffer_size','aria_pagecache_buffer_size','innodb_log_buffer_size','query_cache_size','sort_buffer_size','read_buffer_size','read_rnd_buffer_size','join_buffer_size','thread_stack','binlog_cache_size')",
 	"db-engines":               "select engine, count(*) from information_schema.tables where table_schema not in ('mysql','sys','information_schema','performance_schema') group by engine",
-	"db-empty-passwords":       "select count(*) from mysql.user where authentication_string = '' and coalesce(Password, '') = '' and plugin not in ('unix_socket','auth_socket','mysql_no_login') and user not in ('mariadb.sys','mysql.sys','mysql.session','mysql.infoschema')",
-	"db-empty-passwords-mysql": "select count(*) from mysql.user where authentication_string = '' and plugin not in ('unix_socket','auth_socket','mysql_no_login') and user not in ('mariadb.sys','mysql.sys','mysql.session','mysql.infoschema')",
+	"db-empty-passwords":       "select count(*) from mysql.user where authentication_string = '' and coalesce(Password, '') = '' and plugin not in ('unix_socket','auth_socket','mysql_no_login') and host <> '' and user not in ('mariadb.sys','mysql.sys','mysql.session','mysql.infoschema')",
+	"db-empty-passwords-mysql": "select count(*) from mysql.user where authentication_string = '' and plugin not in ('unix_socket','auth_socket','mysql_no_login') and host <> '' and user not in ('mariadb.sys','mysql.sys','mysql.session','mysql.infoschema')",
+}
+
+// databaseOwn leaves out the administrator and the accounts the database makes itself.
+const databaseOwn = "user not in ('root','mysql','mariadb.sys','mysql.sys','mysql.session','mysql.infoschema','debian-sys-maint')"
+
+// accountQueries count accounts on a server without a control panel only: Plesk has an
+// account of its own with every right. Roles have an empty host
+// (https://mariadb.com/docs/server/reference/system-tables/the-mysql-database-tables/mysql-user-table).
+var accountQueries = map[string]string{
+	"db-any-host":    "select count(*) from mysql.user where host in ('%','0.0.0.0/0.0.0.0','::/0')",
+	"db-full-rights": "select count(*) from mysql.user where Select_priv = 'Y' and Insert_priv = 'Y' and Update_priv = 'Y' and Delete_priv = 'Y' and Create_priv = 'Y' and Drop_priv = 'Y' and host <> '' and " + databaseOwn,
 }
 
 func localQueries() []Spec {
 	var out []Spec
 	for _, client := range []string{"mariadb", "mysql"} {
-		for id, sql := range dbQueries {
-			out = append(out, Spec{ID: client + "-" + id, Path: "/usr/bin/" + client, Args: []string{"--protocol=socket", "--host=localhost", "--connect-timeout=10", "-Ne", sql}})
+		for _, queries := range []map[string]string{dbQueries, accountQueries} {
+			for id, sql := range queries {
+				out = append(out, Spec{ID: client + "-" + id, Path: "/usr/bin/" + client, Args: []string{"--protocol=socket", "--host=localhost", "--connect-timeout=10", "-Ne", sql}})
+			}
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })

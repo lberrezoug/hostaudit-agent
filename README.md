@@ -55,7 +55,8 @@ The normal traces of the tools it runs, and the measured load, are described in
 | Websites: certificates and HTTPS (nginx, Apache; Caddy without a panel) | Yes | Yes, with old TLS versions and automatic renewal |
 | Settings of nginx, Apache and Caddy: folder lists, status pages, folders served too widely | No | Yes |
 | Program, account and service behind each open port | No | Yes |
-| MariaDB and MySQL | Yes | Yes |
+| MariaDB and MySQL | Yes | Yes, with accounts open to every address or with every right |
+| PostgreSQL, Redis, Valkey, MongoDB, Memcached: version, access without a password, account, memory | No | Yes |
 | Mail: SPF, DKIM, DMARC, open relay, queue, stolen mailboxes | Yes | Partly |
 | DNS, high availability, error logs | Yes | Partly |
 | Backups: schedule, age, remote copy | Yes | Partly |
@@ -85,8 +86,7 @@ The full list, section by section, is in [docs/reference.md](docs/reference.md).
 In this order; nothing below is available yet.
 
 1. **Servers without a control panel**, the rest of the chain of a web application:
-   PostgreSQL, Redis, MongoDB and Memcached; background jobs,
-   administration tools and secrets left readable.
+   background jobs, administration tools and secrets left readable.
 2. **Corrections of websites**: certificates, HTTPS, PHP and WordPress.
 3. **cPanel**.
 

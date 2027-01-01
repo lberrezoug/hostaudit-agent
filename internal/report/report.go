@@ -20,8 +20,9 @@ import (
 // servers without a control panel, plugins and themes of every WordPress;
 // 1.10: containers and proxies; 1.11: applications in Node.js, Python and Java
 // that run on servers without a control panel; 1.12: those in Go and Rust, and
-// the libraries of Java, Ruby, Go and Rust).
-const SchemaVersion = "1.12"
+// the libraries of Java, Ruby, Go and Rust; 1.13: databases and caches that run on
+// servers without a control panel).
+const SchemaVersion = "1.13"
 
 // Status of one section.
 type Status string
